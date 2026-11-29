@@ -6,8 +6,8 @@ import type { FleetEvent } from './notifications.ts';
  *
  * - **Outages:** something that went down and came back (an Uptime Kuma
  *   monitor through the alerts API, a stack whose apply failed and then
- *   succeeded, a container that was unhealthy or crashed and recovered) is
- *   one line, and not unread once it is back.
+ *   succeeded, a container that was unhealthy or crashed and recovered, a
+ *   host that was unreachable) is one line, and not unread once it is back.
  * - **Repeats:** the same event (name, fleet, host, stack and title, as the
  *   backend's dedup sees it) is one line with a count.
  */
@@ -44,12 +44,16 @@ const KUMA_UP = /\[(?:\S+\s+)?up\]/i;
 
 const where = (e: FleetEvent) => [e.fleet ?? '', e.host ?? ''].join('|');
 
-/** What an outage is of: a monitor, a stack's applies, a container's health check or its crashes. */
-type OutageOf = 'monitor' | 'apply' | 'health' | 'crash';
+/**
+ * What an outage is of: a monitor, a stack's applies, a container's health
+ * check or its crashes, or a machine that stopped answering.
+ */
+type OutageOf = 'monitor' | 'apply' | 'health' | 'crash' | 'host';
 
 const outageOf = (g: EventGroup): OutageOf => {
 	const n = g.first.name;
 	if (n.startsWith('alert.')) return 'monitor';
+	if (n.startsWith('host.')) return 'host';
 	if (n === 'container.unhealthy' || n === 'container.healthy') return 'health';
 	if (n.startsWith('container.')) return 'crash';
 	return 'apply';
@@ -73,6 +77,16 @@ export function pairOf(e: FleetEvent): Pair | null {
 	if (c) {
 		if (!e.subject) return null;
 		return { subject: `${c.of}|${where(e)}|${e.stack ?? ''}|${e.subject}`, phase: c.phase };
+	}
+	// A host nepfleet watch saw go away and come back. subject is that host;
+	// host is the machine that saw it, which can change when that one goes
+	// down too, so it isn't part of the match.
+	if (e.name === 'host.unreachable' || e.name === 'host.reachable') {
+		if (!e.subject) return null;
+		return {
+			subject: `host|${e.fleet ?? ''}|${e.subject}`,
+			phase: e.name === 'host.unreachable' ? 'down' : 'up'
+		};
 	}
 	if (e.name.startsWith('alert.')) {
 		const msg = e.message ?? '';
@@ -193,6 +207,8 @@ export function groupTitle(g: EventGroup): string {
 			case 'crash':
 				// The recovery comes once it has run for a while, so this is until then.
 				return `${g.first.subject} crashed, then recovered ${took} later`;
+			case 'host':
+				return `${g.first.subject} was unreachable for ${took}`;
 			default:
 				return `${g.first.stack} failed to apply, then applied ${took} later`;
 		}
@@ -209,6 +225,8 @@ export function openSince(g: EventGroup): string {
 			return 'unhealthy since';
 		case 'crash':
 			return 'crashing since';
+		case 'host':
+			return 'unreachable since';
 		default:
 			return 'failing since';
 	}
@@ -224,14 +242,16 @@ export function groupNote(g: EventGroup): string {
 				monitor: `down again; came back ${times(g.recovered)} before`,
 				apply: `failing again; applied ${times(g.recovered)} before`,
 				health: `unhealthy again; recovered ${times(g.recovered)} before`,
-				crash: `crashing again; recovered ${times(g.recovered)} before`
+				crash: `crashing again; recovered ${times(g.recovered)} before`,
+				host: `unreachable again; came back ${times(g.recovered)} before`
 			}[of];
 		if (!g.open && g.recovered > 1)
 			return {
 				monitor: `went down ${g.recovered} times`,
 				apply: `failed ${g.recovered} times`,
 				health: `unhealthy ${g.recovered} times`,
-				crash: `crashed ${g.recovered} times`
+				crash: `crashed ${g.recovered} times`,
+				host: `unreachable ${g.recovered} times`
 			}[of];
 		return '';
 	}
