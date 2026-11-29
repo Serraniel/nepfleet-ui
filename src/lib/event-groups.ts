@@ -6,7 +6,8 @@ import type { FleetEvent } from './notifications.ts';
  *
  * - **Outages:** something that went down and came back (an Uptime Kuma
  *   monitor through the alerts API, a stack whose apply failed and then
- *   succeeded) is one line, and not unread once it is back.
+ *   succeeded, a container that was unhealthy or crashed and recovered) is
+ *   one line, and not unread once it is back.
  * - **Repeats:** the same event (name, fleet, host, stack and title, as the
  *   backend's dedup sees it) is one line with a count.
  */
@@ -43,11 +44,36 @@ const KUMA_UP = /\[(?:\S+\s+)?up\]/i;
 
 const where = (e: FleetEvent) => [e.fleet ?? '', e.host ?? ''].join('|');
 
-/** Outages of a monitor (through the alerts API), rather than of a stack's applies. */
-const isMonitor = (g: EventGroup) => g.first.name.startsWith('alert.');
+/** What an outage is of: a monitor, a stack's applies, a container's health check or its crashes. */
+type OutageOf = 'monitor' | 'apply' | 'health' | 'crash';
+
+const outageOf = (g: EventGroup): OutageOf => {
+	const n = g.first.name;
+	if (n.startsWith('alert.')) return 'monitor';
+	if (n === 'container.unhealthy' || n === 'container.healthy') return 'health';
+	if (n.startsWith('container.')) return 'crash';
+	return 'apply';
+};
+
+// Container problems and the recoveries nepfleet watch sends for them. They
+// pair by the container (subject) on the same stack and host; events from a
+// server without subject don't pair, and stay plain events.
+const CONTAINER: Record<string, { of: 'health' | 'crash'; phase: Phase }> = {
+	'container.unhealthy': { of: 'health', phase: 'down' },
+	'container.healthy': { of: 'health', phase: 'up' },
+	'container.crashed': { of: 'crash', phase: 'down' },
+	'container.crash_loop': { of: 'crash', phase: 'down' },
+	'container.oom': { of: 'crash', phase: 'down' },
+	'container.recovered': { of: 'crash', phase: 'up' }
+};
 
 /** Whether an event opens or closes an outage, and of what. */
 export function pairOf(e: FleetEvent): Pair | null {
+	const c = Object.hasOwn(CONTAINER, e.name) ? CONTAINER[e.name] : undefined;
+	if (c) {
+		if (!e.subject) return null;
+		return { subject: `${c.of}|${where(e)}|${e.stack ?? ''}|${e.subject}`, phase: c.phase };
+	}
 	if (e.name.startsWith('alert.')) {
 		const msg = e.message ?? '';
 		const phase: Phase | null = KUMA_DOWN.test(msg) ? 'down' : KUMA_UP.test(msg) ? 'up' : null;
@@ -159,27 +185,54 @@ export function duration(ms: number): string {
 export function groupTitle(g: EventGroup): string {
 	if (g.kind === 'outage' && !g.open && g.recovered > 0) {
 		const took = duration(g.lastDowntimeMs ?? 0);
-		if (isMonitor(g)) return `${g.first.title} was down for ${took}`;
-		return `${g.first.stack} failed to apply, then applied ${took} later`;
+		switch (outageOf(g)) {
+			case 'monitor':
+				return `${g.first.title} was down for ${took}`;
+			case 'health':
+				return `${g.first.subject} was unhealthy for ${took}`;
+			case 'crash':
+				// The recovery comes once it has run for a while, so this is until then.
+				return `${g.first.subject} crashed, then recovered ${took} later`;
+			default:
+				return `${g.first.stack} failed to apply, then applied ${took} later`;
+		}
 	}
 	return (g.open ?? g.last).title;
 }
 
 /** What an open outage is, before its time: "down since", "failing since". */
 export function openSince(g: EventGroup): string {
-	return isMonitor(g) ? 'down since' : 'failing since';
+	switch (outageOf(g)) {
+		case 'monitor':
+			return 'down since';
+		case 'health':
+			return 'unhealthy since';
+		case 'crash':
+			return 'crashing since';
+		default:
+			return 'failing since';
+	}
 }
 
 /** Repeats and earlier outages, in words, or '' for a single event. */
 export function groupNote(g: EventGroup): string {
 	if (g.kind === 'outage') {
 		const times = (n: number) => `${n} time${n === 1 ? '' : 's'}`;
+		const of = outageOf(g);
 		if (g.open && g.recovered > 0)
-			return isMonitor(g)
-				? `down again; came back ${times(g.recovered)} before`
-				: `failing again; applied ${times(g.recovered)} before`;
+			return {
+				monitor: `down again; came back ${times(g.recovered)} before`,
+				apply: `failing again; applied ${times(g.recovered)} before`,
+				health: `unhealthy again; recovered ${times(g.recovered)} before`,
+				crash: `crashing again; recovered ${times(g.recovered)} before`
+			}[of];
 		if (!g.open && g.recovered > 1)
-			return isMonitor(g) ? `went down ${g.recovered} times` : `failed ${g.recovered} times`;
+			return {
+				monitor: `went down ${g.recovered} times`,
+				apply: `failed ${g.recovered} times`,
+				health: `unhealthy ${g.recovered} times`,
+				crash: `crashed ${g.recovered} times`
+			}[of];
 		return '';
 	}
 	return g.count > 1 ? `seen ${g.count} times` : '';

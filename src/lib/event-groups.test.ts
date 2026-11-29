@@ -52,6 +52,31 @@ describe('pairOf', () => {
 		expect(pairOf(ev({ name: 'apply.rolled_back', stack: 'web' }))?.subject).toBe(down?.subject);
 		expect(pairOf(ev({ name: 'container.crashed', stack: 'web' }))).toBeNull();
 	});
+	it('pairs container problems with their recovery by stack, host and subject', () => {
+		const c = (name: string, over: Partial<FleetEvent> = {}) =>
+			pairOf(ev({ name, stack: 'web', host: 'nas', subject: 'web-1', ...over }));
+		expect(c('container.unhealthy')?.phase).toBe('down');
+		expect(c('container.healthy')?.phase).toBe('up');
+		expect(c('container.healthy')?.subject).toBe(c('container.unhealthy')?.subject);
+		for (const down of ['container.crashed', 'container.crash_loop', 'container.oom']) {
+			expect(c(down)?.phase).toBe('down');
+			expect(c(down)?.subject).toBe(c('container.recovered')?.subject);
+		}
+		expect(c('container.recovered')?.phase).toBe('up');
+		// Health and crashes are separate outages; other containers, stacks and hosts too.
+		expect(c('container.healthy')?.subject).not.toBe(c('container.recovered')?.subject);
+		const base = c('container.unhealthy')?.subject;
+		expect(c('container.unhealthy', { subject: 'web-2' })?.subject).not.toBe(base);
+		expect(c('container.unhealthy', { stack: 'db' })?.subject).not.toBe(base);
+		expect(c('container.unhealthy', { host: 'vps' })?.subject).not.toBe(base);
+		// A container outside a stack pairs too.
+		expect(c('container.unhealthy', { stack: undefined })?.subject).toBe(
+			c('container.healthy', { stack: undefined })?.subject
+		);
+		// An older server sends no subject: no pairing.
+		expect(c('container.unhealthy', { subject: undefined })).toBeNull();
+		expect(c('container.toString')).toBeNull();
+	});
 	it('keeps fleets apart', () => {
 		const a = pairOf(ev({ name: 'apply.failed', stack: 'web', fleet: 'a' }));
 		const b = pairOf(ev({ name: 'apply.succeeded', stack: 'web', fleet: 'b' }));
@@ -123,6 +148,54 @@ describe('groupEvents', () => {
 		expect(openSince(apply!)).toBe('failing since');
 		expect(groupNote(apply!)).toBe('failing again; applied 1 time before');
 		expect(groupTitle(apply!)).toBe('f');
+	});
+
+	it('describes container outages', () => {
+		const c = (name: string, severity: string, time: string, title = name) =>
+			ev({ name, severity, stack: 'web', host: 'nas', subject: 'web-1', title, time });
+		const [health] = groupEvents([
+			c('container.unhealthy', 'warning', '2026-11-20T10:00:00Z', 'web-1 is unhealthy'),
+			c('container.healthy', 'info', '2026-11-20T10:03:00Z', 'web-1 is healthy again')
+		]);
+		expect(health!.kind).toBe('outage');
+		expect(health!.failing).toBe(false);
+		expect(groupTitle(health!)).toBe('web-1 was unhealthy for 3 min');
+
+		const crashes = [
+			c('container.crashed', 'warning', '2026-11-20T10:00:00Z', 'web-1 crashed'),
+			c('container.crash_loop', 'error', '2026-11-20T10:02:00Z', 'web-1 keeps crashing'),
+			c('container.recovered', 'info', '2026-11-20T10:14:00Z')
+		];
+		const [crash] = groupEvents(crashes);
+		expect(crash!.count).toBe(3);
+		expect(crash!.recovered).toBe(1);
+		expect(groupTitle(crash!)).toBe('web-1 crashed, then recovered 14 min later');
+
+		const [again] = groupEvents([
+			...crashes,
+			c('container.oom', 'error', '2026-11-20T11:00:00Z', 'web-1 ran out of memory')
+		]);
+		expect(again!.failing).toBe(true);
+		expect(openSince(again!)).toBe('crashing since');
+		expect(groupNote(again!)).toBe('crashing again; recovered 1 time before');
+		expect(groupTitle(again!)).toBe('web-1 ran out of memory');
+
+		const [open] = groupEvents([c('container.unhealthy', 'warning', '2026-11-20T10:00:00Z')]);
+		expect(openSince(open!)).toBe('unhealthy since');
+	});
+
+	it('leaves container events without subject as plain events', () => {
+		const groups = groupEvents([
+			ev({
+				name: 'container.unhealthy',
+				severity: 'warning',
+				stack: 'web',
+				title: 'web-1 is unhealthy'
+			}),
+			ev({ name: 'container.healthy', stack: 'web', title: 'web-1 is healthy again' })
+		]);
+		expect(groups.map((g) => g.kind)).toEqual(['repeat', 'repeat']);
+		expect(groups[1]!.failing).toBe(true);
 	});
 
 	it('groups the same warning on the same stack, apart from others', () => {
