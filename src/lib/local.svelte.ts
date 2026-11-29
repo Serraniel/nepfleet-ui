@@ -15,7 +15,15 @@ import {
 	markSeen,
 	normalizeDaemonUrl
 } from './local.ts';
-import { type FleetEvent, atLeast, loadOsSettings, showOsNotification } from './notifications.ts';
+import { goto } from '$app/navigation';
+import { backlogSummaries, isBacklog } from './event-groups.ts';
+import {
+	type FleetEvent,
+	atLeast,
+	loadOsSettings,
+	showOsNotification,
+	showOsSummary
+} from './notifications.ts';
 import { stacks, tokens } from './stacks.svelte.ts';
 
 const URL_KEY = 'nepfleet-control-url';
@@ -309,9 +317,23 @@ class Local {
 		}
 	}
 
+	/**
+	 * Pops up what just came in. A backlog (the daemon caught up on a fleet
+	 * after a while away) is one summary per fleet, not one per event.
+	 */
 	private async announce(fresh: FleetEvent[]) {
 		const s = loadOsSettings();
 		if (!s.enabled) return;
+		if (isBacklog(fresh)) {
+			for (const sum of backlogSummaries(fresh)) {
+				const own = fresh.filter((e) => (e.fleet ?? '') === sum.fleet);
+				if (!own.some((e) => atLeast(e.severity, s.minSeverity))) continue;
+				await showOsSummary(sum.title, sum.body, `nepfleet-backlog-${sum.fleet}`, () => {
+					void goto('/notifications');
+				}).catch(() => {});
+			}
+			return;
+		}
 		for (const e of fresh) {
 			if (atLeast(e.severity, s.minSeverity)) await showOsNotification(e).catch(() => {});
 		}

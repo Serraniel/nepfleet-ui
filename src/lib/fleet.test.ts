@@ -23,7 +23,7 @@ const ev = (id: number, fleet?: string): FleetEvent => ({
 	time: '2026-01-01T00:00:00Z',
 	name: 'apply',
 	severity: 'info',
-	title: 't',
+	title: `t${id}`,
 	fleet
 });
 
@@ -63,6 +63,10 @@ describe('fleet', () => {
 		expect(unreadIn(events, 1, 'local:home')).toBe(1);
 		expect(unreadIn(events, 1, '')).toBe(3);
 		expect(unreadIn(events, 4, 'local:vps')).toBe(0);
+	});
+	it('counts the same event repeated once', () => {
+		const same = (id: number) => ({ ...ev(id, 'vps'), title: 'check failed' });
+		expect(unreadIn([same(1), same(2), same(3)], 0, 'local:vps')).toBe(1);
 	});
 });
 

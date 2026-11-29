@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fleet } from '#lib/fleet.svelte.ts';
-	import { eventInFleet } from '#lib/fleet.ts';
+	import { eventInFleet, unreadIn } from '#lib/fleet.ts';
 	import { local } from '#lib/local.svelte.ts';
 	import {
 		type MinSeverity,
@@ -10,6 +10,14 @@
 		requestOsPermission,
 		saveOsSettings
 	} from '#lib/notifications.ts';
+	import {
+		groupEvents,
+		groupNote,
+		groupTitle,
+		isUnread,
+		openSince,
+		resolved
+	} from '#lib/event-groups.ts';
 	import BackendEvents from '#lib/BackendEvents.svelte';
 	import ChannelTests from '#lib/ChannelTests.svelte';
 	import MailSettings from '#lib/MailSettings.svelte';
@@ -19,7 +27,11 @@
 	let settings = $state(loadOsSettings());
 	let permissionError = $state('');
 
-	const newest = $derived(local.events.filter((e) => eventInFleet(e, fleet.current)).reverse());
+	// Repeats are one line, and an outage that came back is one line too.
+	const groups = $derived(groupEvents(local.events.filter((e) => eventInFleet(e, fleet.current))));
+	// The daemon keeps one read mark for all its fleets: marking read is worth
+	// it while it counts anything unread, or any fleet shows an unread line.
+	const canMarkRead = $derived(local.unread > 0 || unreadIn(local.events, local.seen, '') > 0);
 
 	onMount(() => {
 		void local.refresh();
@@ -75,28 +87,33 @@
 
 	{#if local.eventsError}<p class="error" role="alert">{local.eventsError}</p>{/if}
 
-	{#if newest.length === 0}
+	{#if groups.length === 0}
 		<EmptyState title="Nothing yet">New events from connected fleets show up here.</EmptyState>
 	{:else}
 		<div class="row">
 			<p class="muted" role="status">{fleet.unread} unread</p>
-			<Button onclick={() => local.markAllRead()} disabled={local.unread === 0}>
+			<Button onclick={() => local.markAllRead()} disabled={!canMarkRead}>
 				<!-- The daemon keeps one read mark for all its fleets. -->
 				{fleet.current ? 'Mark all fleets read' : 'Mark all read'}
 			</Button>
 		</div>
 		<ul class="events">
-			{#each newest as e (e.id)}
+			{#each groups as g (g.key)}
+				{@const e = g.open ?? g.last}
 				{@const href = eventHref(e)}
-				<li class:unread={e.id > local.seen}>
-					<span class="sev {e.severity}">{e.severity}</span>
+				{@const note = groupNote(g)}
+				{@const over = resolved(g)}
+				<li class:unread={isUnread(g, local.seen)}>
+					<span class="sev {over ? 'resolved' : e.severity}">{over ? 'resolved' : e.severity}</span>
 					<div class="body">
 						<strong>
-							{#if href}<a {href}>{e.title}</a>{:else}{e.title}{/if}
+							{#if href}<a {href}>{groupTitle(g)}</a>{:else}{groupTitle(g)}{/if}
 						</strong>
 						<span class="muted">
 							{[e.fleet, e.stack].filter(Boolean).join(' / ')} ·
+							{#if g.open}{openSince(g)}{:else if note}{note}, last at{/if}
 							<time datetime={e.time}>{date(e.time)}</time>
+							{#if g.open && note}· {note}{/if}
 						</span>
 						{#if e.message}
 							<details>

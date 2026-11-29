@@ -27,10 +27,12 @@ class Fleet {
 		return backends.list.length > 1;
 	}
 
-	/** Unread daemon events in this fleet: the Notifications badge. */
-	get unread() {
-		return this.current ? unreadIn(local.events, local.seen, this.current) : local.unread;
-	}
+	/**
+	 * Unread daemon events in this fleet, grouped as the list shows them: the
+	 * Notifications badge. Replayed repeats and outages that are over again
+	 * don't add up.
+	 */
+	unread = $derived(unreadIn(local.events, local.seen, this.current));
 
 	/** Stacks in this fleet with problems, of those loaded: the Stacks badge. */
 	get attention() {
