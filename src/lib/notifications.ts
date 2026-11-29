@@ -64,17 +64,36 @@ export async function requestOsPermission(): Promise<boolean> {
 	return (await Notification.requestPermission()) === 'granted';
 }
 
-/** Shows one notification. The title and body are only ever plain text. */
+/** Shows one notification about an event. The title and body are only ever plain text. */
 export async function showOsNotification(e: FleetEvent) {
 	const title = e.fleet ? `${e.fleet}: ${e.title}` : e.title;
 	// Only the first line: messages can hold a container's log lines.
 	const body = (e.message ?? '').split('\n', 1)[0] ?? '';
+	await show(title, body, `nepfleet-${e.id}`);
+}
+
+/**
+ * Shows one notification for many events (a backlog). In a browser, clicking
+ * it opens the Notifications page; the desktop app's notifications can't be
+ * clicked through, so the body says where to look.
+ */
+export async function showOsSummary(title: string, body: string, tag: string, open: () => void) {
+	await show(title, body, tag, open);
+}
+
+async function show(title: string, body: string, tag: string, onclick?: () => void) {
 	if (isDesktop()) {
 		const n = await import('@tauri-apps/plugin-notification');
 		n.sendNotification({ title, body });
 		return;
 	}
 	if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-		new Notification(title, { body, tag: `nepfleet-${e.id}` });
+		const n = new Notification(title, { body, tag });
+		if (onclick) {
+			n.onclick = () => {
+				window.focus();
+				onclick();
+			};
+		}
 	}
 }

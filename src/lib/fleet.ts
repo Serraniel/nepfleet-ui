@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type { Backend, Status } from './backend.ts';
+import { unreadGroups } from './event-groups.ts';
 import type { FleetEvent } from './notifications.ts';
 
 /** Where the last pick is kept, per viewer. '' or nothing means all fleets. */
@@ -47,7 +48,13 @@ export function eventInFleet(e: FleetEvent, fleet: string): boolean {
 	return !fleet || (!!e.fleet && 'local:' + e.fleet === fleet);
 }
 
-/** Unread daemon events of one fleet. */
+/**
+ * Unread daemon events of one fleet ('' for all), grouped: an event repeated
+ * counts once, and an outage that is over again not at all.
+ */
 export function unreadIn(events: readonly FleetEvent[], seen: number, fleet: string): number {
-	return events.filter((e) => e.id > seen && eventInFleet(e, fleet)).length;
+	return unreadGroups(
+		events.filter((e) => eventInFleet(e, fleet)),
+		seen
+	);
 }

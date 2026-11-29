@@ -271,7 +271,7 @@ test('notifications: unread count, list, read, and system notifications only whe
 	await link.click();
 
 	// Text from a fleet stays text, and links go to the stack.
-	const title = page.getByRole('link', { name: 'applying web failed' });
+	const title = page.getByRole('link', { name: 'applying web failed', exact: true });
 	await expect(title).toHaveAttribute('href', '/stacks/local%3Anas/web');
 	await page.getByText('Details').click();
 	await expect(page.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
@@ -303,9 +303,10 @@ test('notifications: unread count, list, read, and system notifications only whe
 
 	// Asked for: errors pop up, below the chosen severity they don't.
 	await page.getByLabel('Show system notifications on this device').check();
+	// Happening now, not a backlog: one notification each.
 	events.push({
 		id: 3,
-		time: '2026-11-07T10:02:00Z',
+		time: new Date().toISOString(),
 		name: 'x',
 		severity: 'info',
 		fleet: 'nas',
@@ -313,20 +314,54 @@ test('notifications: unread count, list, read, and system notifications only whe
 	});
 	events.push({
 		id: 4,
-		time: '2026-11-07T10:02:01Z',
+		time: new Date().toISOString(),
 		name: 'y',
 		severity: 'error',
 		fleet: 'nas',
 		title: 'loud'
 	});
 	await expect(page.getByText('loud')).toBeVisible({ timeout: 10000 });
+	const shown = () =>
+		page.evaluate(() => (window as unknown as { shownNotifications: string[] }).shownNotifications);
+	await expect.poll(shown).toEqual(['nas: loud']);
+	await page.getByRole('button', { name: 'Mark all read' }).click();
+	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+
+	// A backlog from days ago: one summary, a monitor that went down and came
+	// back is one line, and a repeated warning is one line with a count.
+	const kuma = (id: number, phase: string, time: string) => ({
+		id,
+		time,
+		name: 'alert.uptime-kuma',
+		severity: 'warning',
+		fleet: 'nas',
+		title: 'Sure',
+		message: `[Sure] [${phase}] 200 - OK`
+	});
+	const check = (id: number, time: string) => ({
+		id,
+		time,
+		name: 'update.check_failed',
+		severity: 'warning',
+		fleet: 'nas',
+		stack: 'web',
+		title: 'update check failed'
+	});
+	events.push(
+		kuma(5, '🔴 Down', '2026-11-01T10:00:00Z'),
+		kuma(6, '✅ Up', '2026-11-01T10:01:00Z'),
+		check(7, '2026-11-01T11:00:00Z'),
+		check(8, '2026-11-01T12:00:00Z'),
+		check(9, '2026-11-01T13:00:00Z'),
+		check(10, '2026-11-01T14:00:00Z')
+	);
+	await expect(page.getByText('Sure was down for 1 min')).toBeVisible({ timeout: 10000 });
+	await expect(page.getByText(/seen 4 times, last at/)).toBeVisible();
 	await expect
-		.poll(() =>
-			page.evaluate(
-				() => (window as unknown as { shownNotifications: string[] }).shownNotifications
-			)
-		)
-		.toEqual(['nas: loud']);
+		.poll(shown)
+		.toEqual(['nas: loud', 'nas: 6 events while you were away, 1 still failing']);
+	// Only the repeated warning is unread; the outage is over.
+	await expect(page.getByRole('link', { name: 'Notifications, 1 unread' })).toBeVisible();
 });
 
 test('rolling back: refused while destructive, then only with the name typed', async ({ page }) => {
