@@ -77,6 +77,23 @@ describe('pairOf', () => {
 		expect(c('container.unhealthy', { subject: undefined })).toBeNull();
 		expect(c('container.toString')).toBeNull();
 	});
+	it('pairs an unreachable host with its return by fleet and subject', () => {
+		const h = (name: string, over: Partial<FleetEvent> = {}) =>
+			pairOf(ev({ name, host: 'a', subject: 'nas', ...over }));
+		expect(h('host.unreachable')?.phase).toBe('down');
+		expect(h('host.reachable')?.phase).toBe('up');
+		// Another machine may see it come back: the observer isn't part of the match.
+		expect(h('host.reachable', { host: 'b' })?.subject).toBe(h('host.unreachable')?.subject);
+		expect(h('host.reachable', { subject: 'vps' })?.subject).not.toBe(
+			h('host.unreachable')?.subject
+		);
+		expect(h('host.reachable', { fleet: 'other' })?.subject).not.toBe(
+			h('host.unreachable')?.subject
+		);
+		expect(h('host.unreachable', { subject: undefined })).toBeNull();
+		expect(h('host.update_pending')).toBeNull();
+		expect(h('node.drained')).toBeNull();
+	});
 	it('keeps fleets apart', () => {
 		const a = pairOf(ev({ name: 'apply.failed', stack: 'web', fleet: 'a' }));
 		const b = pairOf(ev({ name: 'apply.succeeded', stack: 'web', fleet: 'b' }));
@@ -182,6 +199,28 @@ describe('groupEvents', () => {
 
 		const [open] = groupEvents([c('container.unhealthy', 'warning', '2026-11-20T10:00:00Z')]);
 		expect(openSince(open!)).toBe('unhealthy since');
+	});
+
+	it('describes host outages', () => {
+		const h = (name: string, severity: string, time: string, title: string) =>
+			ev({ name, severity, host: 'a', subject: 'nas', title, time });
+		const outage = [
+			h('host.unreachable', 'error', '2026-11-20T10:00:00Z', 'nas is unreachable'),
+			h('host.reachable', 'info', '2026-11-20T10:04:00Z', 'nas is reachable again')
+		];
+		const [g] = groupEvents(outage);
+		expect(g!.kind).toBe('outage');
+		expect(g!.failing).toBe(false);
+		expect(groupTitle(g!)).toBe('nas was unreachable for 4 min');
+
+		const [again] = groupEvents([
+			...outage,
+			h('host.unreachable', 'error', '2026-11-20T11:00:00Z', 'nas is unreachable')
+		]);
+		expect(again!.failing).toBe(true);
+		expect(openSince(again!)).toBe('unreachable since');
+		expect(groupNote(again!)).toBe('unreachable again; came back 1 time before');
+		expect(groupTitle(again!)).toBe('nas is unreachable');
 	});
 
 	it('leaves container events without subject as plain events', () => {
