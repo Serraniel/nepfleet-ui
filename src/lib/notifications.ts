@@ -10,6 +10,8 @@ export interface FleetEvent {
 	stack?: string;
 	host?: string;
 	fleet?: string;
+	/** What the event is about beyond stack and host: the container of container events. */
+	subject?: string;
 	title: string;
 	message?: string;
 }
