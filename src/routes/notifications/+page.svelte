@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fleet } from '#lib/fleet.svelte.ts';
-	import { eventInFleet } from '#lib/fleet.ts';
+	import { eventInFleet, unreadIn } from '#lib/fleet.ts';
 	import { local } from '#lib/local.svelte.ts';
 	import {
 		type MinSeverity,
@@ -29,6 +29,9 @@
 
 	// Repeats are one line, and an outage that came back is one line too.
 	const groups = $derived(groupEvents(local.events.filter((e) => eventInFleet(e, fleet.current))));
+	// The daemon keeps one read mark for all its fleets: marking read is worth
+	// it while it counts anything unread, or any fleet shows an unread line.
+	const canMarkRead = $derived(local.unread > 0 || unreadIn(local.events, local.seen, '') > 0);
 
 	onMount(() => {
 		void local.refresh();
@@ -89,7 +92,7 @@
 	{:else}
 		<div class="row">
 			<p class="muted" role="status">{fleet.unread} unread</p>
-			<Button onclick={() => local.markAllRead()} disabled={local.unread === 0}>
+			<Button onclick={() => local.markAllRead()} disabled={!canMarkRead}>
 				<!-- The daemon keeps one read mark for all its fleets. -->
 				{fleet.current ? 'Mark all fleets read' : 'Mark all read'}
 			</Button>

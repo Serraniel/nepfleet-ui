@@ -193,10 +193,16 @@ export const BACKLOG_AGE_MS = 5 * 60_000;
 /**
  * Whether the events one poll brought in are a backlog (the daemon caught up
  * on a fleet after a while away) rather than something happening now.
+ *
+ * An event counts as old only when it is older than both now and the newest
+ * event of the same poll: a host whose clock is off then doesn't make a
+ * single event a backlog.
  */
 export function isBacklog(fresh: readonly FleetEvent[], now = Date.now()): boolean {
 	if (fresh.length > BACKLOG_COUNT) return true;
-	return fresh.some((e) => now - Date.parse(e.time) > BACKLOG_AGE_MS);
+	const times = fresh.map((e) => Date.parse(e.time)).filter((t) => !Number.isNaN(t));
+	const newest = Math.max(...times);
+	return times.some((t) => now - t > BACKLOG_AGE_MS && newest - t > BACKLOG_AGE_MS);
 }
 
 /** One summary per fleet for a backlog: "vps: 58 events while you were away". */

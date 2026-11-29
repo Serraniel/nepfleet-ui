@@ -362,6 +362,12 @@ test('notifications: unread count, list, read, and system notifications only whe
 		.toEqual(['nas: loud', 'nas: 6 events while you were away, 1 still failing']);
 	// Only the repeated warning is unread; the outage is over.
 	await expect(page.getByRole('link', { name: 'Notifications, 1 unread' })).toBeVisible();
+	// Marking read clears the grouped count too, and then there is nothing left to mark.
+	const markRead = page.getByRole('button', { name: 'Mark all read' });
+	await markRead.click();
+	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'unread' })).toHaveText('0 unread');
+	await expect(markRead).toBeDisabled();
 });
 
 test('rolling back: refused while destructive, then only with the name typed', async ({ page }) => {

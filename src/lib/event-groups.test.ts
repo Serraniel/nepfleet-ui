@@ -189,10 +189,24 @@ describe('backlog', () => {
 	const now = Date.parse('2026-11-20T10:10:00Z');
 	it('is more than five events, or any older than a few minutes', () => {
 		const recent = () => ev({ time: '2026-11-20T10:09:30Z' });
+		expect(isBacklog([], now)).toBe(false);
 		expect(isBacklog([recent()], now)).toBe(false);
 		expect(isBacklog(Array.from({ length: 5 }, recent), now)).toBe(false);
 		expect(isBacklog(Array.from({ length: 6 }, recent), now)).toBe(true);
-		expect(isBacklog([ev({ time: '2026-11-20T10:00:00Z' })], now)).toBe(true);
+		expect(isBacklog([ev({ time: '2026-11-20T10:00:00Z' }), recent()], now)).toBe(true);
+	});
+	it('needs an event older than the newest of the poll too, not only than now', () => {
+		// A host whose clock runs ten minutes behind: one event alone is no backlog.
+		expect(isBacklog([ev({ time: '2026-11-20T10:00:00Z' })], now)).toBe(false);
+		expect(
+			isBacklog([ev({ time: '2026-11-20T09:59:00Z' }), ev({ time: '2026-11-20T10:00:00Z' })], now)
+		).toBe(false);
+		// The same clock, with days of events behind it: a backlog.
+		expect(
+			isBacklog([ev({ time: '2026-11-14T10:00:00Z' }), ev({ time: '2026-11-20T10:00:00Z' })], now)
+		).toBe(true);
+		// Unreadable times don't make one.
+		expect(isBacklog([ev({ time: 'nonsense' })], now)).toBe(false);
 	});
 	it('summarises each fleet in one line, with what is still failing', () => {
 		const fresh = [
