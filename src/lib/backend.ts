@@ -674,6 +674,71 @@ export function fetchContainers(
 	);
 }
 
+/** How what Docker runs of a stack compares with the fleet repository. */
+export interface StackVerify {
+	stack: string;
+	checkedAt: string;
+	/** The repository's commit, and whether it has uncommitted changes. */
+	commit?: string;
+	dirty?: boolean;
+	/** It runs as the repository says. False with anything unchecked, too. */
+	clean: boolean;
+	findings: VerifyFinding[];
+	/** Which services couldn't be asked whether they have what the labels say. */
+	unchecked?: string[];
+}
+
+export interface VerifyFinding {
+	/** Absent for the whole stack and its files. */
+	service?: string;
+	/** missing, extra, image, config, file, health or integration; others may come. */
+	kind: string;
+	detail: string;
+}
+
+function isVerify(v: unknown): v is StackVerify {
+	if (typeof v !== 'object' || v === null) return false;
+	const o = v as Record<string, unknown>;
+	return (
+		typeof o.stack === 'string' &&
+		typeof o.checkedAt === 'string' &&
+		typeof o.clean === 'boolean' &&
+		(o.commit === undefined || typeof o.commit === 'string') &&
+		Array.isArray(o.findings) &&
+		o.findings.every(
+			(f: Partial<VerifyFinding> | null) =>
+				typeof f?.kind === 'string' &&
+				typeof f.detail === 'string' &&
+				(f.service === undefined || typeof f.service === 'string')
+		) &&
+		(o.unchecked === undefined ||
+			(Array.isArray(o.unchecked) && o.unchecked.every((u) => typeof u === 'string')))
+	);
+}
+
+/** Compares what runs with the repository now; null from a backend too old to. */
+export async function fetchVerify(
+	backend: Backend,
+	token: string,
+	stack: string,
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 90000
+): Promise<StackVerify | null> {
+	try {
+		return await apiGet(
+			backend,
+			token,
+			`/api/v1/stacks/${encodeURIComponent(stack)}/verify`,
+			isVerify,
+			fetcher,
+			timeoutMs
+		);
+	} catch (e) {
+		if (e instanceof NotFoundError) return null;
+		throw e;
+	}
+}
+
 /** The last lines of one of a stack's containers (edit scope: logs hold secrets). */
 /**
  * Follows one of a stack's containers' output: the last lines, then what

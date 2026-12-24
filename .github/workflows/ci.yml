@@ -56,6 +56,11 @@ jobs:
           ref: main
           path: .nepfleet-src
           persist-credentials: false
+      # For the fleet that e2e/real-docker.spec.ts deploys from.
+      - name: Install sops and age
+        run: |
+          go install github.com/getsops/sops/v3/cmd/sops@v3.13.3
+          go install filippo.io/age/cmd/...@v1.3.2
       - run: go build -C .nepfleet-src -o "$(go env GOPATH)/bin/nepfleet" ./cmd/nepfleet
       - run: npm ci
       - run: npx playwright install --with-deps chromium
