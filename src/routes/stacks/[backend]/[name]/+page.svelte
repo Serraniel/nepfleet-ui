@@ -682,8 +682,7 @@
 						</li>{/each}
 				</ul>
 				<p class="muted">
-					Pick only what it needs: this is what it did, not what it should do. Allowing adds them to <code
-					>
+					Pick only what it needs: this is what it did, not what it should do. Allowing adds them to <code>
 						spec.egress.allow
 					</code> in its stack.yaml, in a commit in your name.
 				</p>
