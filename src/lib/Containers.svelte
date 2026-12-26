@@ -12,8 +12,8 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 
-	type Props = { backend: Backend; token: string; stack: string };
-	let { backend, token, stack }: Props = $props();
+	type Props = { backend: Backend; token: string; stack: string; onChanged?: () => void };
+	let { backend, token, stack, onChanged }: Props = $props();
 
 	let containers = $state<StackContainer[] | null>(null);
 	let loading = $state(false);
@@ -34,6 +34,11 @@
 	}
 	onMount(load);
 
+	/** Reads the containers again, e.g. after an apply. */
+	export function reload() {
+		void load();
+	}
+
 	async function act(service: string, action: ServiceAction) {
 		busy[service] = action;
 		note = '';
@@ -42,6 +47,7 @@
 			await serviceAction(backend, token, stack, service, action);
 			note = `${service}: ${action === 'restart' ? 'restarted' : action === 'stop' ? 'stopped' : 'started'}.`;
 			await load();
+			onChanged?.();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {

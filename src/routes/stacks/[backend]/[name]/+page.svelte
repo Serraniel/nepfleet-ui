@@ -21,6 +21,7 @@
 		fetchStacks,
 		fetchUpdates,
 		fetchEgress,
+		fetchVerify,
 		stackPlaces,
 		stackRelations,
 		startApply,
@@ -43,6 +44,7 @@
 	import type { SignOnMode } from '#lib/backend.ts';
 	import TemplateMatch from '#lib/TemplateMatch.svelte';
 	import { problemsOf } from '#lib/problems.ts';
+	import StackState, { type VerifyLoad } from '#lib/StackState.svelte';
 	import StackProblems from '#lib/StackProblems.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -133,7 +135,7 @@
 			egressNote = res.commit
 				? `Allowed ${res.added.join(', ')} in ${res.commit.slice(0, 7)}. Apply the pending change to use it.`
 				: 'All of them were allowed already.';
-			await loadPlan();
+			await loadState();
 		} catch (e) {
 			egressNote = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -148,6 +150,30 @@
 	function reviewUpdates(on: boolean) {
 		takingUpdates = on;
 		void loadPlan();
+	}
+
+	// What runs, compared with the repository. After the plan: the backend does
+	// one of them at a time.
+	let actual = $state<VerifyLoad>({ state: 'waiting' });
+	let containers = $state<ReturnType<typeof Containers>>();
+	async function loadActual() {
+		if (!backend || !token) return;
+		const of = `${backendId}/${name}`;
+		actual = { state: 'loading' };
+		let next: VerifyLoad;
+		try {
+			next = { state: 'ok', value: await fetchVerify(backend, token, name) };
+		} catch (e) {
+			next = { state: 'error', error: e instanceof Error ? e.message : String(e) };
+		}
+		if (of === `${backendId}/${name}`) actual = next;
+	}
+
+	/** After the repository or what runs changed: both comparisons, again. */
+	async function loadState() {
+		actual = { state: 'waiting' };
+		await loadPlan();
+		await loadActual();
 	}
 
 	async function loadPlan() {
@@ -185,7 +211,7 @@
 	}
 
 	function savedInputs() {
-		void loadPlan();
+		void loadState();
 		void loadPlaces();
 	}
 
@@ -200,7 +226,7 @@
 		void name;
 		void token;
 		void loadHistory();
-		void loadPlan();
+		void loadState();
 		void loadPlaces();
 	});
 
@@ -244,6 +270,7 @@
 			job = await startRollback(backend, token, name, rollbackTo.commit, rollbackConfirm);
 			pollError = '';
 			rollbackOpen = false;
+			actual = { state: 'waiting' };
 			void follow(job.id);
 		} catch (e) {
 			applyError = e instanceof Error ? e.message : String(e);
@@ -276,6 +303,7 @@
 			);
 			pollError = '';
 			confirmOpen = false;
+			actual = { state: 'waiting' };
 			void follow(job.id);
 		} catch (e) {
 			applyError = e instanceof Error ? e.message : String(e);
@@ -315,8 +343,10 @@
 				pollError = e instanceof Error ? e.message : String(e);
 			}
 		}
-		void loadPlan();
+		// How it ended is what runs now, not that the job is over.
+		containers?.reload();
 		void loadHistory();
+		await loadState();
 	}
 
 	const backendLabel = $derived.by(() => {
@@ -348,7 +378,7 @@
 	<StackProblems {problems} stack={name} canFill={!!backend && !!token} />
 {/if}
 {#if backend && token}
-	<StackSignOn {backend} {token} stack={name} bind:mode={signOnMode} onSaved={loadPlan} />
+	<StackSignOn {backend} {token} stack={name} bind:mode={signOnMode} onSaved={loadState} />
 	<StackInputs
 		{backend}
 		{token}
@@ -405,6 +435,8 @@
 		Add an API token for {backendLabel} on the <a href="/stacks">Stacks</a> page.
 	</EmptyState>
 {:else}
+	<StackState load={actual} onCheck={loadActual} />
+
 	<section aria-labelledby="plan-h">
 		<div class="row">
 			<h2 id="plan-h">{takingUpdates ? 'Pending changes, taking updates' : 'Pending changes'}</h2>
@@ -436,7 +468,7 @@
 					Outbound traffic: recorded, for <code>nepfleet egress suggest {name}</code>.
 				</p>{/if}
 			{#if !p.changes || p.changes.length === 0}
-				<p class="muted">Nothing to apply: the running stack matches the fleet repository.</p>
+				<p class="muted">Nothing to apply: its files and images are those of the last apply.</p>
 			{:else}
 				{#if p.destructive?.length}
 					<div class="warn" role="alert">
@@ -499,6 +531,20 @@
 						: 'Applied.'}{:else}Failed:
 					{job.error}{/if}
 			</p>
+			{#if job.state !== 'running'}
+				<p role="status">
+					{#if actual.state === 'waiting' || actual.state === 'loading'}
+						Checking what runs now…
+					{:else if actual.state === 'error'}
+						What runs now couldn't be checked: {actual.error}
+					{:else if actual.value?.clean}
+						Docker runs it as the fleet repository says.
+					{:else if actual.value}
+						<strong class="error">What runs isn't what the fleet repository says:</strong>
+						see <a href="#actual-h">What runs</a>.
+					{/if}
+				</p>
+			{/if}
 			{#if pollError}<p class="muted" role="status">
 					Lost contact with the backend, still asking: {pollError}
 				</p>{/if}
@@ -619,7 +665,13 @@
 	{/if}
 
 	{#if backend && token}<TemplateMatch {backend} {backendId} {token} stack={name} />{/if}
-	{#if backend && token}<Containers {backend} {token} stack={name} />{/if}
+	{#if backend && token}<Containers
+			bind:this={containers}
+			{backend}
+			{token}
+			stack={name}
+			onChanged={loadActual}
+		/>{/if}
 	{#if backend && token}<Restore {backend} {token} stack={name} />{/if}
 
 	<section aria-labelledby="hist-h">

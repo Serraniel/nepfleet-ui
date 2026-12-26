@@ -15,6 +15,7 @@ import {
 	fetchHistory,
 	fetchEgress,
 	fetchContainers,
+	fetchVerify,
 	dnsDomain,
 	letCaddyKeepDNS,
 	fetchLogs,
@@ -516,6 +517,24 @@ describe('containers', () => {
 		await expect(
 			fetchContainers(backend, 't', 'web', reply(200, [{ ...web, restarts: 'many' }]).fetcher)
 		).rejects.toThrow(/Unexpected/);
+	});
+	it('compares what runs with the repository, and knows a backend too old to', async () => {
+		const drifted = {
+			stack: 'web',
+			checkedAt: '2026-12-24T10:00:00Z',
+			clean: false,
+			findings: [{ service: 'web', kind: 'health', detail: 'is stopped' }]
+		};
+		const ok = reply(200, drifted);
+		expect(await fetchVerify(backend, 't', 'web', ok.fetcher)).toEqual(drifted);
+		expect(ok.calls[0]).toBe('GET https://fleet.example.org/api/v1/stacks/web/verify');
+		expect(await fetchVerify(backend, 't', 'web', reply(404).fetcher)).toBeNull();
+		await expect(
+			fetchVerify(backend, 't', 'web', reply(200, { ...drifted, findings: null }).fetcher)
+		).rejects.toThrow(/Unexpected/);
+		await expect(
+			fetchVerify(backend, 't', 'web', reply(503, 'another operation runs').fetcher)
+		).rejects.toThrow();
 	});
 	it('reads logs as text, and says when the token may not', async () => {
 		const calls: string[] = [];
