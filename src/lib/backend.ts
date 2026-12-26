@@ -2047,7 +2047,8 @@ export interface DoctorReport {
 		/**
 		 * A fix the app can start: dns-records is letCaddyKeepDNS, key-backup is
 		 * backupKey (the backend records the copy, so the warning clears), mirror
-		 * is the mirror setup (addMirror, then mirrorNow).
+		 * is the mirror setup (addMirror, then mirrorNow), ipv6 is
+		 * giveIngressIPv6.
 		 */
 		action?: string;
 	}[];
@@ -2114,6 +2115,33 @@ export async function letCaddyKeepDNS(
 	if (typeof body.stack !== 'string' || typeof body.commit !== 'string')
 		throw new Error('Unexpected response');
 	return { stack: body.stack, commit: body.commit };
+}
+
+/**
+ * Starts recreating the backend's ingress network with IPv6 (the doctor's
+ * ipv6 action): it answers at once and runs a second later, as it restarts
+ * Caddy; the sites are away for a few seconds. Run the doctor again for the
+ * result.
+ */
+export async function giveIngressIPv6(
+	backend: Backend,
+	token: string,
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 30000
+): Promise<void> {
+	const res = await fetcher(`${backend.url}/api/v1/network/ipv6`, {
+		method: 'POST',
+		signal: AbortSignal.timeout(timeoutMs),
+		credentials: authInit(token).credentials,
+		headers: { Accept: 'application/json', ...authInit(token).headers }
+	});
+	if (res.status === 401) throw new AuthError('The backend refused the token');
+	if (res.status === 429) throw new AuthError('Too many failed attempts; wait a minute');
+	if (res.status === 403) throw new ScopeError(scopeMessage('admin'));
+	if (res.status === 404)
+		throw new Error('This backend is too old for that: update its NepFleet first.');
+	if (res.status === 503) throw new Error('The backend is busy with another operation; try again');
+	if (res.status !== 202) throw await responseError(res);
 }
 
 export async function fetchDoctor(
