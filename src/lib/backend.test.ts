@@ -18,6 +18,7 @@ import {
 	fetchVerify,
 	dnsDomain,
 	letCaddyKeepDNS,
+	giveIngressIPv6,
 	fetchLogs,
 	followLogs,
 	serviceAction,
@@ -1301,6 +1302,31 @@ describe('DNS records fix', () => {
 		await expect(letCaddyKeepDNS(backend, 't', 'example.org', refused)).rejects.toThrow(
 			'no Caddy stack'
 		);
+	});
+});
+
+describe('giveIngressIPv6', () => {
+	const backend = { id: 'b', url: 'https://fleet.example.org' };
+	it('posts and takes 202 as started', async () => {
+		const calls: { url: string; method?: string }[] = [];
+		const ok = (async (url: string, init: RequestInit) => {
+			calls.push({ url, method: init.method });
+			return new Response(null, { status: 202 });
+		}) as unknown as typeof fetch;
+		await giveIngressIPv6(backend, 't', ok);
+		expect(calls).toEqual([
+			{ url: 'https://fleet.example.org/api/v1/network/ipv6', method: 'POST' }
+		]);
+	});
+	it('says why not', async () => {
+		const answer = (status: number, body = '') =>
+			(async () => new Response(body, { status })) as unknown as typeof fetch;
+		await expect(
+			giveIngressIPv6(backend, 't', answer(422, 'nepfleet_ingress has IPv6 already'))
+		).rejects.toThrow('already');
+		await expect(giveIngressIPv6(backend, 't', answer(403))).rejects.toBeInstanceOf(ScopeError);
+		await expect(giveIngressIPv6(backend, 't', answer(404))).rejects.toThrow('too old');
+		await expect(giveIngressIPv6(backend, 't', answer(503))).rejects.toThrow('busy');
 	});
 });
 

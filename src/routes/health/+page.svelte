@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { type DoctorReport, dnsDomain, fetchDoctor } from '#lib/backend.ts';
 	import DNSRecordsFix from '#lib/DNSRecordsFix.svelte';
+	import IPv6Fix from '#lib/IPv6Fix.svelte';
 	import KeyBackup from '#lib/KeyBackup.svelte';
 	import { backends } from '#lib/backends.svelte.ts';
 	import { fleet } from '#lib/fleet.svelte.ts';
@@ -135,6 +136,13 @@
 						backend={b}
 						token={tokens.byBackend[b.id] ?? ''}
 						ondone={() => keyBackedUp(b.id)}
+					/>
+				{/if}
+				{#if r.checks.some((c) => c.action === 'ipv6')}
+					<IPv6Fix
+						backend={b}
+						token={tokens.byBackend[b.id] ?? ''}
+						ondone={() => void run(b.id, true)}
 					/>
 				{/if}
 				{@const dns = r.checks.find((c) => c.action === 'dns-records')}
