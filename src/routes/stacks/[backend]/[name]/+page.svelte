@@ -21,6 +21,7 @@
 		fetchStacks,
 		fetchUpdates,
 		fetchEgress,
+		fetchEvents,
 		fetchVerify,
 		stackPlaces,
 		stackRelations,
@@ -33,6 +34,7 @@
 	import { verifyIdentity } from '#lib/login.ts';
 	import { local } from '#lib/local.svelte.ts';
 	import { parseContextDiff } from '#lib/diff.ts';
+	import { type UpdateStatus, updateStatus, updateWord } from '#lib/update-status.ts';
 	import { tokens } from '#lib/stacks.svelte.ts';
 	import Containers from '#lib/Containers.svelte';
 	import Restore from '#lib/Restore.svelte';
@@ -98,6 +100,22 @@
 			updates = failed(e);
 		}
 	}
+
+	// How the automatic updates went: from the backend's events, read on load.
+	let updateEvents = $state<Load<UpdateStatus> | null>(null);
+	async function loadUpdateStatus() {
+		if (!backend || !token) return;
+		try {
+			updateEvents = {
+				state: 'ok',
+				value: updateStatus(await fetchEvents(backend, token, 1000), name)
+			};
+		} catch (e) {
+			updateEvents = failed(e);
+		}
+	}
+	const when = (iso: string) =>
+		new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 	// Outbound traffic: what the stack's egress sidecars recorded or refused.
 	let egress = $state<Load<StackEgress> | null>(null);
@@ -228,6 +246,7 @@
 		void loadHistory();
 		void loadState();
 		void loadPlaces();
+		void loadUpdateStatus();
 	});
 
 	let confirmOpen = $state(false);
@@ -564,6 +583,21 @@
 				{updates ? 'Check again' : 'Check for updates'}
 			</Button>
 		</div>
+		{#if updateEvents?.state === 'error'}
+			<p class="error" role="alert">Couldn't read the automatic updates: {updateEvents.error}</p>
+		{:else if updateEvents?.state === 'ok'}
+			{@const s = updateEvents.value}
+			{#if s.update}
+				<p role="status" aria-label="Automatic updates">
+					Automatic updates: <strong>{updateWord(s.update)}</strong>, {when(s.update.time)}.
+					{s.update.message ?? s.update.title}
+					{#if s.outcome}<br /><strong class="error">{updateWord(s.outcome)}</strong>,
+						{when(s.outcome.time)}: {s.outcome.message ?? s.outcome.title}{/if}
+				</p>
+			{:else}
+				<p class="muted">No automatic update has happened or waited yet.</p>
+			{/if}
+		{/if}
 		{#if updates === null}
 			<p class="muted">Asks each image's registry what's newer than what runs.</p>
 		{:else if updates.state === 'loading'}
@@ -648,7 +682,8 @@
 						</li>{/each}
 				</ul>
 				<p class="muted">
-					Pick only what it needs: this is what it did, not what it should do. Allowing adds them to <code>
+					Pick only what it needs: this is what it did, not what it should do. Allowing adds them to <code
+					>
 						spec.egress.allow
 					</code> in its stack.yaml, in a commit in your name.
 				</p>

@@ -61,6 +61,8 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	expect(fleet.greeting()).toBe('first');
 	const containers = page.getByRole('region', { name: 'Containers' });
 	await expect(containers).toContainText('healthy');
+	// The backend's events say how automatic updates went: none yet here.
+	await expect(page.getByText('No automatic update has happened or waited yet.')).toBeVisible();
 
 	// Change it: what runs is the new state.
 	await page.locator('summary', { hasText: 'Settings' }).click();
