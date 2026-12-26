@@ -160,11 +160,15 @@ export interface DoctorCheck {
 	status: 'ok' | 'warn' | 'fail';
 	detail?: string;
 	fix?: string;
-	/** A setup kind that applies the fix as a reviewed plan, or dns-records: a call to the machine's API. */
-	action?: 'start' | 'repair' | 'dns-records';
+	/**
+	 * A setup kind that applies the fix as a reviewed plan, or a call to the
+	 * machine's API: dns-records, key-backup (on Health, as it needs the key's
+	 * owner signed in).
+	 */
+	action?: 'start' | 'repair' | 'dns-records' | 'key-backup';
 }
 
-const DOCTOR_ACTIONS: readonly unknown[] = ['start', 'repair', 'dns-records'];
+const DOCTOR_ACTIONS: readonly unknown[] = ['start', 'repair', 'dns-records', 'key-backup'];
 
 function isDoctorCheck(v: unknown): v is DoctorCheck {
 	if (typeof v !== 'object' || v === null) return false;
