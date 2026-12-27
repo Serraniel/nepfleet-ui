@@ -2905,6 +2905,101 @@ export async function startRestore(
 	return job;
 }
 
+/** What a scheduled task's run did. */
+export interface TaskRun {
+	started: string;
+	duration: string;
+	ok: boolean;
+	exit: number;
+	error?: string;
+	/** The end of what it printed. */
+	output: string;
+	by: string;
+}
+
+/** One of a stack's scheduled tasks (spec.tasks). */
+export interface StackTask {
+	name: string;
+	service: string;
+	command: string[];
+	/** For people: "daily at 03:00", "every 6h". */
+	schedule: string;
+	next: string;
+	last?: TaskRun;
+}
+
+export function isStackTask(v: unknown): v is StackTask {
+	if (typeof v !== 'object' || v === null) return false;
+	const o = v as Record<string, unknown>;
+	if (
+		typeof o.name !== 'string' ||
+		typeof o.service !== 'string' ||
+		!Array.isArray(o.command) ||
+		typeof o.schedule !== 'string' ||
+		typeof o.next !== 'string'
+	)
+		return false;
+	if (o.last === undefined) return true;
+	const l = o.last as Record<string, unknown> | null;
+	return (
+		typeof l === 'object' &&
+		l !== null &&
+		typeof l.started === 'string' &&
+		typeof l.ok === 'boolean' &&
+		typeof l.output === 'string'
+	);
+}
+
+/** A stack's scheduled tasks with their last runs (edit scope). */
+export function fetchTasks(
+	backend: Backend,
+	token: string,
+	stack: string,
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 30000
+): Promise<StackTask[]> {
+	return apiGet(
+		backend,
+		token,
+		`/api/v1/stacks/${encodeURIComponent(stack)}/tasks`,
+		(v: unknown): v is StackTask[] => Array.isArray(v) && v.every(isStackTask),
+		fetcher,
+		timeoutMs
+	);
+}
+
+/** Runs one of a stack's tasks now, as a job (apply scope). */
+export async function runTask(
+	backend: Backend,
+	token: string,
+	stack: string,
+	task: string,
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 60000
+): Promise<Job> {
+	const res = await fetcher(
+		`${backend.url}/api/v1/stacks/${encodeURIComponent(stack)}/tasks/${encodeURIComponent(task)}/run`,
+		{
+			method: 'POST',
+			signal: AbortSignal.timeout(timeoutMs),
+			credentials: authInit(token).credentials,
+			headers: { Accept: 'application/json', ...authInit(token).headers }
+		}
+	);
+	if (res.status === 401) throw new AuthError('The backend refused the token');
+	if (res.status === 429) throw new AuthError('Too many failed attempts; wait a minute');
+	if (res.status === 403)
+		throw new ScopeError('Running a task needs a token with the apply scope, or signing in.');
+	if (res.status === 404)
+		throw new NotFoundError('No such task, or the token does not cover the stack');
+	if (res.status === 409) throw new ConflictError((await res.text()).trim());
+	if (res.status === 422) throw new InvalidEditError((await res.text()).trim());
+	if (res.status !== 202) throw await responseError(res);
+	const job: unknown = await res.json();
+	if (!isJob(job)) throw new Error('Unexpected response');
+	return job;
+}
+
 /** One of a stack's volumes, as a removal plan lists it. */
 export interface RemovalVolume {
 	name: string;
