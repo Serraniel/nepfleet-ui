@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { Backend } from './backend.ts';
+import type { Backend, UserRole } from './backend.ts';
+import type { Access } from './roles.ts';
+
+const ROLES: readonly string[] = ['read', 'apply', 'edit', 'admin'];
 
 /** What a backend says about signing in; passkeys may be off. */
 export interface AuthStatus {
@@ -14,6 +17,8 @@ export interface AuthStatus {
 	passkeys: boolean;
 	/** The signed-in user came through the provider, so can't add a passkey or codes. */
 	external: boolean;
+	/** What the signed-in person may do; absent on servers from before roles. */
+	access?: Access;
 }
 
 /** A new authenticator's secret, until a code proves it works. Keep it in memory only. */
@@ -133,8 +138,18 @@ export async function fetchAuthStatus(
 	});
 	if (res.status === 404) return null;
 	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	const o = (await res.json()) as Partial<AuthStatus>;
+	const o = (await res.json()) as Partial<AuthStatus> & { role?: unknown; stacks?: unknown };
+	const access: Access | undefined =
+		o.signedIn === true && typeof o.role === 'string' && ROLES.includes(o.role)
+			? {
+					role: o.role as UserRole,
+					stacks: Array.isArray(o.stacks)
+						? o.stacks.filter((s): s is string => typeof s === 'string')
+						: []
+				}
+			: undefined;
 	return {
+		access,
 		setupNeeded: o.setupNeeded === true,
 		signedIn: o.signedIn === true,
 		name: o.name,

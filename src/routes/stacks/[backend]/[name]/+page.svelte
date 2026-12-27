@@ -36,6 +36,7 @@
 	import { parseContextDiff } from '#lib/diff.ts';
 	import { type UpdateStatus, updateStatus, updateWord } from '#lib/update-status.ts';
 	import { tokens } from '#lib/stacks.svelte.ts';
+	import { roles } from '#lib/roles.svelte.ts';
 	import Containers from '#lib/Containers.svelte';
 	import Restore from '#lib/Restore.svelte';
 	import RemoveStack from '#lib/RemoveStack.svelte';
@@ -63,6 +64,11 @@
 	const name = $derived(page.params.name ?? '');
 	const backend = $derived(backends.list.find((b) => b.id === backendId));
 	const token = $derived(tokens.byBackend[backendId]);
+	// What the signed-in person's role allows here; with a token, everything
+	// shows and the backend decides.
+	$effect(() => roles.follow(backend, token));
+	const canApply = $derived(roles.may(backendId, 'apply', name));
+	const canEdit = $derived(roles.may(backendId, 'edit', name));
 
 	let history = $state<Load<HistoryEntry[]>>({ state: 'loading' });
 	let plan = $state<Load<Plan>>({ state: 'loading' });
@@ -397,7 +403,13 @@
 {#if !planProblems.length}
 	<StackProblems {problems} stack={name} canFill={!!backend && !!token} />
 {/if}
-{#if backend && token}
+{#if !canEdit}
+	<p class="muted" role="note">
+		Your role here lets you look, {canApply ? 'apply and roll back, ' : ''}but not change settings
+		or files.
+	</p>
+{/if}
+{#if backend && token && canEdit}
 	<StackSignOn {backend} {token} stack={name} bind:mode={signOnMode} onSaved={loadState} />
 	<StackInputs
 		{backend}
@@ -527,7 +539,9 @@
 					</details>
 				{/each}
 				{#if p.id}
-					<Button variant="primary" onclick={askApply} disabled={running}>Apply…</Button>
+					{#if canApply}
+						<Button variant="primary" onclick={askApply} disabled={running}>Apply…</Button>
+					{/if}
 				{:else}
 					<p class="muted">
 						This backend cannot apply over the API yet. Run <code>nepfleet apply {name}</code> there.
@@ -708,7 +722,7 @@
 			onChanged={loadActual}
 		/>{/if}
 	{#if backend && token}<StackTasks {backend} {token} stack={name} />{/if}
-	{#if backend && token}<Restore {backend} {token} stack={name} />{/if}
+	{#if backend && token && canEdit}<Restore {backend} {token} stack={name} />{/if}
 
 	<section aria-labelledby="hist-h">
 		<div class="row">
@@ -730,7 +744,7 @@
 						<code>{h.commit.slice(0, 7)}</code>
 						<span>{h.subject}</span>
 						<span class="muted">{h.author} · <time datetime={h.date}>{date(h.date)}</time></span>
-						{#if h.applied}<span class="badge">running</span>{:else}
+						{#if h.applied}<span class="badge">running</span>{:else if canApply}
 							<Button
 								variant="ghost"
 								onclick={() => askRollback(h)}
@@ -745,7 +759,7 @@
 			</ol>
 		{/if}
 	</section>
-	{#if backend && token}<RemoveStack {backend} {token} stack={name} />{/if}
+	{#if backend && token && canEdit}<RemoveStack {backend} {token} stack={name} />{/if}
 {/if}
 
 <Dialog bind:open={rollbackOpen} title="Roll back {name}?">
