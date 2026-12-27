@@ -112,7 +112,8 @@ spec:
 				'--name=real-docker',
 				`--allowed-origins=${uiOrigin}`,
 				'--reconcile=0',
-				'--updates=0'
+				'--updates=0',
+				'--allow-exec'
 			],
 			{ cwd: this.fleet, env: this.env }
 		);
