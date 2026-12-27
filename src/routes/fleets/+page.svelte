@@ -51,6 +51,7 @@
 	let name = $state('');
 	let adding = $state(false);
 	let addError = $state('');
+	let addedServer = $state('');
 	/** Per machine: the action running on it, if any. */
 	let busy = $state<Record<string, string>>({});
 	let actionError = $state('');
@@ -113,8 +114,21 @@
 
 	async function add(event: SubmitEvent) {
 		event.preventDefault();
-		adding = true;
 		addError = '';
+		addedServer = '';
+		// A running NepFleet server's API: added as a backend, not over SSH.
+		// It shows under the name the server gives itself.
+		if (/^https?:\/\//i.test(address.trim())) {
+			try {
+				addedServer = backends.add(address).url;
+				address = '';
+				name = '';
+			} catch (e) {
+				addError = e instanceof Error ? e.message : String(e);
+			}
+			return;
+		}
+		adding = true;
 		try {
 			await addRemote(local.url, local.token, address.trim(), name.trim());
 			address = '';
@@ -522,14 +536,16 @@ nepfleet control token</code
 	<section class="card" aria-labelledby="add-h">
 		<h2 id="add-h">Add a machine</h2>
 		<p class="muted">
-			The daemon looks at it first over SSH, changing nothing. It uses your SSH keys and never asks
-			for a password. Connect once with <code>ssh</code> first, so its host key is known.
+			Its SSH address, with or without NepFleet on it yet: the daemon looks at it first over SSH,
+			changing nothing, and offers what fits. It uses your SSH keys and never asks for a password.
+			Connect once with <code>ssh</code> first, so its host key is known. A NepFleet server you
+			reach over HTTPS instead (<code>https://…</code>) is added as a backend.
 		</p>
 		<form class="inline" onsubmit={add}>
-			<label for="add-address" class="sr-only">SSH address</label>
+			<label for="add-address" class="sr-only">SSH address or NepFleet server URL</label>
 			<input
 				id="add-address"
-				placeholder="ssh://me@nas.local"
+				placeholder="ssh://me@nas.local or https://…"
 				bind:value={address}
 				autocomplete="off"
 				required
@@ -541,6 +557,12 @@ nepfleet control token</code
 			</Button>
 		</form>
 		{#if addError}<p class="error" role="alert">{addError}</p>{/if}
+		{#if addedServer}
+			<p role="status">
+				Added the NepFleet server at <code>{addedServer}</code>. Sign in to it from
+				<a href="/stacks">Stacks</a>; <a href="/">Backends</a> shows whether it answers.
+			</p>
+		{/if}
 	</section>
 
 	{#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
