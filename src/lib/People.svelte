@@ -3,9 +3,12 @@
 	import {
 		type Backend,
 		type UserInfo,
+		type UserRole,
+		USER_ROLES,
 		VerifyFirstError,
 		fetchUsers,
-		removeAccess
+		removeAccess,
+		setUserRole
 	} from '#lib/backend.ts';
 	import { verifyIdentity } from '#lib/login.ts';
 	import Button from '#lib/ui/Button.svelte';
@@ -20,6 +23,7 @@
 	async function load() {
 		try {
 			users = await fetchUsers(backend, token);
+			resetPicks(users);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		}
@@ -29,10 +33,47 @@
 		void load();
 	});
 
+	/** Per person: the role and stacks being picked, before Save. */
+	let picked = $state<Record<string, { role: UserRole; stacks: string }>>({});
+	// What each person has, as the starting pick: set when loaded, never while rendering.
+	function resetPicks(list: UserInfo[] | null) {
+		picked = Object.fromEntries(
+			(list ?? []).map((u) => [
+				u.name,
+				{ role: u.role ?? 'admin', stacks: (u.stacks ?? []).join(', ') }
+			])
+		);
+	}
+	const stacksOf = (s: string) =>
+		s
+			.split(',')
+			.map((x) => x.trim())
+			.filter(Boolean);
+	const changed = (u: UserInfo) => {
+		const p = picked[u.name];
+		return (
+			!!p && (p.role !== u.role || stacksOf(p.stacks).join(',') !== (u.stacks ?? []).join(','))
+		);
+	};
+
+	async function saveRole(u: UserInfo) {
+		const p = picked[u.name];
+		if (!p) return;
+		if (p.role === 'admin' && stacksOf(p.stacks).length) {
+			error = 'An admin covers the whole fleet: leave the stacks empty.';
+			return;
+		}
+		// Loading again afterwards resets the picks to what the server now has.
+		await withVerify(() => setUserRole(backend, token, u.name, p.role, stacksOf(p.stacks)));
+	}
+
 	async function remove(user: string, passkey: string | null) {
+		await withVerify(() => removeAccess(backend, token, user, passkey));
+	}
+
+	async function withVerify(send: () => Promise<void>) {
 		busy = true;
 		error = '';
-		const send = () => removeAccess(backend, token, user, passkey);
 		try {
 			try {
 				await send();
@@ -58,6 +99,7 @@
 {:else if users}
 	<ul class="people">
 		{#each users as u (u.name)}
+			{@const p = u.role ? picked[u.name] : undefined}
 			<li>
 				<div class="who">
 					<strong>{u.name}</strong>
@@ -70,6 +112,34 @@
 						Remove person
 					</Button>
 				</div>
+				{#if p}
+					<div class="role">
+						<label>
+							Role
+							<select bind:value={p.role} disabled={busy}>
+								{#each USER_ROLES as r (r.value)}
+									<option value={r.value}>{r.value}: {r.what}</option>
+								{/each}
+							</select>
+						</label>
+						{#if p.role !== 'admin'}
+							<label>
+								Stacks
+								<input
+									bind:value={p.stacks}
+									placeholder="all (or web, db)"
+									autocomplete="off"
+									disabled={busy}
+								/>
+							</label>
+						{/if}
+						{#if changed(u)}
+							<Button variant="primary" disabled={busy} onclick={() => saveRole(u)}>
+								Save role
+							</Button>
+						{/if}
+					</div>
+				{/if}
 				{#if u.passkeys.length}
 					<ul class="keys">
 						{#each u.passkeys as p (p.id)}
@@ -102,6 +172,7 @@
 		padding-left: 1rem;
 	}
 	.who,
+	.role,
 	.keys li {
 		display: flex;
 		flex-wrap: wrap;

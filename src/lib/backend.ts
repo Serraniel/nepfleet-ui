@@ -2165,6 +2165,52 @@ export interface UserInfo {
 	external?: boolean;
 	codes: boolean;
 	passkeys: { id: string; name: string; synced: boolean; uses: number; locked?: boolean }[];
+	/** What they may do; absent from servers before roles, where everyone is admin. */
+	role?: UserRole;
+	stacks?: string[];
+}
+
+/** A person's role: the token scopes a person can have. */
+export type UserRole = 'read' | 'apply' | 'edit' | 'admin';
+export const USER_ROLES: { value: UserRole; what: string }[] = [
+	{ value: 'read', what: 'looks' },
+	{ value: 'apply', what: 'also applies and rolls back' },
+	{ value: 'edit', what: 'also changes stacks' },
+	{ value: 'admin', what: 'also people, tokens and settings' }
+];
+
+/** Changes what a person may do (admin scope). stacks limits it; not for admin. */
+export async function setUserRole(
+	backend: Backend,
+	token: string,
+	user: string,
+	role: UserRole,
+	stacks: string[],
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 30000
+): Promise<void> {
+	const res = await fetcher(`${backend.url}/api/v1/users/${encodeURIComponent(user)}/role`, {
+		method: 'PUT',
+		signal: AbortSignal.timeout(timeoutMs),
+		credentials: authInit(token).credentials,
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			...authInit(token).headers
+		},
+		body: JSON.stringify(stacks.length ? { role, stacks } : { role })
+	});
+	if (res.status === 401) throw new AuthError('The backend refused the token');
+	if (res.status === 429) throw new AuthError('Too many failed attempts; wait a minute');
+	if (res.status === 403) {
+		const o = (await res.json().catch(() => null)) as { verify?: unknown } | null;
+		if (o?.verify === true) throw new VerifyFirstError('Confirm it’s you with a passkey');
+		throw new ScopeError('Changing roles needs an admin token, or signing in as an admin.');
+	}
+	if (res.status === 404) {
+		throw new NotFoundError('This backend has no roles yet, or no such person; update NepFleet');
+	}
+	if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
 }
 
 function isUsers(v: unknown): v is UserInfo[] {
