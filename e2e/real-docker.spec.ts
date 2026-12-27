@@ -80,10 +80,12 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	// the list marks it seen.
 	const bell = page.getByRole('link', { name: /^Notifications, \d+ unread$/ });
 	await expect(bell).toBeVisible({ timeout: 30_000 });
-	const back = page.url();
 	await bell.click();
 	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
-	await page.goto(back);
+	// Back within the app, not a reload: the stack page as it was.
+	await page.goBack();
+	await expect(page.getByRole('heading', { name: STACK, level: 1 })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'History' })).toBeVisible();
 
 	// Roll back to the first apply: the old state runs again.
 	const history = page.getByRole('region', { name: 'History' });
