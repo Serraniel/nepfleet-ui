@@ -2037,7 +2037,7 @@ export async function fetchSBOM(
 export interface TokenInfo {
 	id: string;
 	name: string;
-	scope: 'read' | 'apply' | 'edit' | 'admin' | 'notify';
+	scope: 'read' | 'apply' | 'edit' | 'admin' | 'notify' | 'metrics';
 	stacks?: string[];
 	created: string;
 	expires: string;

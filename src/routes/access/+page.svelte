@@ -28,7 +28,8 @@
 		{ value: 'apply', what: 'apply: also apply and roll back' },
 		{ value: 'edit', what: 'edit: also change stack files and secrets' },
 		{ value: 'admin', what: 'admin: everything, including tokens' },
-		{ value: 'notify', what: 'notify: only send alerts (e.g. from Dozzle)' }
+		{ value: 'notify', what: 'notify: only send alerts (e.g. from Dozzle)' },
+		{ value: 'metrics', what: 'metrics: only read /metrics (for Prometheus)' }
 	];
 
 	let byBackend = $state<Record<string, Load>>({});
@@ -60,7 +61,7 @@
 	const stacksError = $derived(
 		stacks.some((s) => !STACK_NAME.test(s))
 			? 'Stack names, separated by commas'
-			: stacks.length > 0 && (scope === 'admin' || scope === 'notify')
+			: stacks.length > 0 && (scope === 'admin' || scope === 'notify' || scope === 'metrics')
 				? `A ${scope} token can't be limited to stacks`
 				: ''
 	);
