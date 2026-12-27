@@ -63,6 +63,13 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	await expect(containers).toContainText('healthy');
 	// The backend's events say how automatic updates went: none yet here.
 	await expect(page.getByText('No automatic update has happened or waited yet.')).toBeVisible();
+	// A command in the running container, without a shell: its output and exit code.
+	await containers.getByRole('button', { name: 'Run…' }).first().click();
+	const run = containers.getByRole('form', { name: /^Run a command in / });
+	await run.getByRole('textbox').fill(`echo "it runs"`);
+	await run.getByRole('button', { name: 'Run', exact: true }).click();
+	await expect(containers.getByRole('status').filter({ hasText: 'exited with 0' })).toBeVisible();
+	await expect(containers.locator('pre.logs')).toContainText('it runs');
 
 	// Change it: what runs is the new state.
 	await page.locator('summary', { hasText: 'Settings' }).click();

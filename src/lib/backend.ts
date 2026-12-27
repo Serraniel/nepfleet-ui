@@ -1338,6 +1338,111 @@ export async function setStackInputs(
 	return o.commit;
 }
 
+/** What a command run in a container gave back (POST …/exec). */
+export interface ExecResult {
+	exitCode: number;
+	/** stdout and stderr together, at most 1 MB. */
+	output: string;
+	/** NepFleet stopped waiting; the command may still run in the container. */
+	timedOut: boolean;
+}
+
+/** The server runs no commands in containers (it runs without --allow-exec). */
+export class ExecOffError extends Error {}
+
+/**
+ * Runs a command in a running container of a Compose stack: no shell is added
+ * and there is no stdin. Needs the edit scope; a person confirms with a passkey
+ * first (VerifyFirstError). ExecOffError when the server doesn't allow it.
+ */
+export async function execInContainer(
+	backend: Backend,
+	token: string,
+	stack: string,
+	container: string,
+	command: string[],
+	timeout = 30,
+	fetcher: typeof fetch = fetch
+): Promise<ExecResult> {
+	const url = `${backend.url}/api/v1/stacks/${encodeURIComponent(stack)}/containers/${encodeURIComponent(container)}/exec`;
+	const res = await fetcher(url, {
+		method: 'POST',
+		signal: AbortSignal.timeout((timeout + 30) * 1000),
+		credentials: authInit(token).credentials,
+		headers: {
+			Accept: 'application/json',
+			'Content-Type': 'application/json',
+			...authInit(token).headers
+		},
+		body: JSON.stringify({ command, timeout })
+	});
+	if (res.status === 401) throw new AuthError('The backend refused the token');
+	if (res.status === 403) {
+		const text = await res.text();
+		const o = (() => {
+			try {
+				return JSON.parse(text) as { verify?: unknown };
+			} catch {
+				return null;
+			}
+		})();
+		if (o?.verify === true) throw new VerifyFirstError('Confirm it’s you with a passkey');
+		if (/--allow-exec/.test(text)) throw new ExecOffError(text.trim());
+		throw new ScopeError(
+			'This token may not run commands in the stack. That needs one with the edit scope.'
+		);
+	}
+	if (res.status === 404) throw new NotFoundError('No such container');
+	if (!res.ok) throw await responseError(res);
+	const o = (await res.json()) as Partial<ExecResult>;
+	if (
+		typeof o.exitCode !== 'number' ||
+		typeof o.output !== 'string' ||
+		typeof o.timedOut !== 'boolean'
+	)
+		throw new Error('Unexpected response');
+	return { exitCode: o.exitCode, output: o.output, timedOut: o.timedOut };
+}
+
+/**
+ * Splits a command line into arguments as a shell would for words and quotes
+ * ('…', "…", backslash), without running a shell: no variables, globs or pipes.
+ * null when a quote isn't closed.
+ */
+export function splitCommand(line: string): string[] | null {
+	const out: string[] = [];
+	let cur = '';
+	let has = false;
+	let quote: '' | "'" | '"' = '';
+	for (let i = 0; i < line.length; i++) {
+		const c = line.charAt(i);
+		if (quote === "'") {
+			if (c === "'") quote = '';
+			else cur += c;
+		} else if (quote === '"') {
+			if (c === '"') quote = '';
+			else if (c === '\\' && i + 1 < line.length && '"\\$`'.includes(line.charAt(i + 1)))
+				cur += line.charAt(++i);
+			else cur += c;
+		} else if (c === "'" || c === '"') {
+			quote = c;
+			has = true;
+		} else if (c === '\\' && i + 1 < line.length) {
+			cur += line.charAt(++i);
+			has = true;
+		} else if (/\s/.test(c)) {
+			if (has || cur) out.push(cur);
+			cur = '';
+			has = false;
+		} else {
+			cur += c;
+		}
+	}
+	if (quote) return null;
+	if (has || cur) out.push(cur);
+	return out;
+}
+
 /** An opt-in system stack, as nepfleet enable lists it (GET /api/v1/features). */
 export interface Feature {
 	name: string;

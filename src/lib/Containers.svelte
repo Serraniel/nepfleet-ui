@@ -2,13 +2,19 @@
 	import { onDestroy, onMount } from 'svelte';
 	import {
 		type Backend,
+		type ExecResult,
 		type ServiceAction,
 		type StackContainer,
+		ExecOffError,
+		VerifyFirstError,
+		execInContainer,
 		fetchContainers,
 		fetchLogs,
 		followLogs,
-		serviceAction
+		serviceAction,
+		splitCommand
 	} from '#lib/backend.ts';
+	import { verifyIdentity } from '#lib/login.ts';
 	import Button from '#lib/ui/Button.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 
@@ -130,6 +136,51 @@
 		for (const c of Object.keys(following)) following[c]?.abort();
 	});
 
+	// Run a command: per container, the form's line and the last result. No
+	// shell and no stdin; sh -c "…" for pipes. Off unless the server allows it.
+	type Run = { line: string; running: boolean; result?: ExecResult; ran?: string; error?: string };
+	let runs = $state<Record<string, Run>>({});
+	let execOff = $state('');
+
+	function toggleRun(container: string) {
+		if (runs[container]) delete runs[container];
+		else runs[container] = { line: '', running: false };
+	}
+
+	async function run(container: string) {
+		const r = runs[container];
+		if (!r) return;
+		const command = splitCommand(r.line.trim());
+		if (!command || command.length === 0) {
+			r.error = command ? 'Type a command.' : 'A quote isn’t closed.';
+			return;
+		}
+		r.running = true;
+		r.error = undefined;
+		const send = () => execInContainer(backend, token, stack, container, command);
+		try {
+			let res: ExecResult;
+			try {
+				res = await send();
+			} catch (e) {
+				if (!(e instanceof VerifyFirstError)) throw e;
+				await verifyIdentity(backend);
+				res = await send();
+			}
+			r.result = res;
+			r.ran = command.join(' ');
+		} catch (e) {
+			if (e instanceof ExecOffError) {
+				execOff = e.message;
+				delete runs[container];
+				return;
+			}
+			r.error = e instanceof Error ? e.message : String(e);
+		} finally {
+			r.running = false;
+		}
+	}
+
 	/** The first row of each service carries its buttons. */
 	const firstOfService = (i: number) =>
 		!!containers && (i === 0 || containers[i - 1]!.service !== containers[i]!.service);
@@ -190,6 +241,15 @@
 								>
 									{logs[c.name] ? 'Hide logs' : 'Logs'}
 								</Button>
+								{#if !swarm && !execOff && c.state === 'running'}
+									<Button
+										variant="ghost"
+										onclick={() => toggleRun(c.name)}
+										aria-expanded={!!runs[c.name]}
+									>
+										{runs[c.name] ? 'Close' : 'Run…'}
+									</Button>
+								{/if}
 								{#if firstOfService(i)}
 									<Button
 										variant="ghost"
@@ -257,6 +317,44 @@
 								</td>
 							</tr>
 						{/if}
+						{#if runs[c.name]}
+							{@const r = runs[c.name]!}
+							<tr class="logs-row">
+								<td colspan="5">
+									<form
+										class="run"
+										aria-label="Run a command in {c.name}"
+										onsubmit={(e) => {
+											e.preventDefault();
+											void run(c.name);
+										}}
+									>
+										<label>
+											<span class="muted small">
+												Command in {c.name} (no shell: sh -c "…" for pipes)
+											</span>
+											<input
+												bind:value={r.line}
+												spellcheck="false"
+												autocomplete="off"
+												placeholder="ls -la /data"
+											/>
+										</label>
+										<Button type="submit" busy={r.running}>Run</Button>
+									</form>
+									{#if r.error}<p class="error" role="alert">{r.error}</p>{/if}
+									{#if r.result}
+										<p class="small" role="status">
+											<code>{r.ran}</code>
+											{r.result.timedOut
+												? 'still ran after the timeout: NepFleet stopped waiting, it may still run'
+												: `exited with ${r.result.exitCode}`}
+										</p>
+										<pre class="logs">{r.result.output || '(no output)'}</pre>
+									{/if}
+								</td>
+							</tr>
+						{/if}
 					{/each}
 				</tbody>
 			</table>
@@ -266,6 +364,15 @@
 			brings it back to what the stack says. Logs here need a token that may edit the stack: they
 			often hold secrets. To follow them live, use Dozzle.
 		</p>
+		{#if execOff}
+			<p class="muted small" role="status">Running commands: {execOff}</p>
+		{:else if !swarm}
+			<p class="muted small">
+				Run… runs one command in a running container, as the container's user, without a shell or
+				input; a person confirms with a passkey first. The server has to allow it (serve
+				--allow-exec).
+			</p>
+		{/if}
 	{/if}
 </section>
 
@@ -307,6 +414,19 @@
 	}
 	.small {
 		font-size: 0.85rem;
+	}
+	.run {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.5rem;
+	}
+	.run label {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+	}
+	.run input {
+		font-family: var(--mono, monospace);
 	}
 	.muted {
 		color: var(--muted);
