@@ -76,6 +76,15 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	await inSync();
 	expect(fleet.greeting()).toBe('second');
 
+	// The apply came in live over the event stream: the badge counts it, and
+	// the list marks it seen.
+	const bell = page.getByRole('link', { name: /^Notifications, \d+ unread$/ });
+	await expect(bell).toBeVisible({ timeout: 30_000 });
+	const back = page.url();
+	await bell.click();
+	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await page.goto(back);
+
 	// Roll back to the first apply: the old state runs again.
 	const history = page.getByRole('region', { name: 'History' });
 	await history

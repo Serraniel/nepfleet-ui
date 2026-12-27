@@ -1,49 +1,41 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { fetchEvents } from '#lib/backend.ts';
-	import { backends } from '#lib/backends.svelte.ts';
 	import { fleet } from '#lib/fleet.svelte.ts';
 	import type { FleetEvent } from '#lib/notifications.ts';
 	import { tokens } from '#lib/stacks.svelte.ts';
-	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import Spinner from '#lib/ui/Spinner.svelte';
+	import { webEvents } from '#lib/web-events.svelte.ts';
 
 	type Row = FleetEvent & { backend: string; label: string };
-	let rows = $state<Row[]>([]);
-	let errors = $state<{ backend: string; text: string }[]>([]);
-	let loading = $state(false);
 
-	// Loaded from every backend, shown for the picked fleet: switching needs no wait.
-	const withToken = $derived(backends.list.filter((b) => tokens.byBackend[b.id]));
+	// Followed live for every backend with a token (see the layout), shown for
+	// the picked fleet: switching needs no wait.
 	const connected = $derived(fleet.visible.filter((b) => tokens.byBackend[b.id]));
-	const inFleet = (r: { backend: string }) => connected.some((b) => b.id === r.backend);
-	const shown = $derived(rows.filter(inFleet).slice(0, 300));
-	const shownErrors = $derived(errors.filter(inFleet));
-
-	async function load() {
-		loading = true;
-		errors = [];
-		const all: Row[] = [];
-		await Promise.all(
-			withToken.map(async (b) => {
-				const token = tokens.byBackend[b.id];
-				if (!token) return;
+	const loading = $derived(connected.some((b) => !webEvents.byBackend[b.id]));
+	const rows = $derived(
+		connected
+			.flatMap((b): Row[] => {
 				const label = b.label ?? new URL(b.url).host;
-				try {
-					for (const e of await fetchEvents(b, token)) all.push({ ...e, backend: b.id, label });
-				} catch (e) {
-					errors.push({
-						backend: b.id,
-						text: `${label}: ${e instanceof Error ? e.message : String(e)}`
-					});
-				}
+				return (webEvents.byBackend[b.id]?.events ?? []).map((e) => ({
+					...e,
+					backend: b.id,
+					label
+				}));
 			})
-		);
-		rows = all.sort((a, b) => b.time.localeCompare(a.time));
-		loading = false;
-	}
-
-	onMount(() => void load());
+			.sort((a, b) => b.time.localeCompare(a.time))
+	);
+	const shown = $derived(rows.slice(0, 300));
+	const shownErrors = $derived(
+		connected.flatMap((b) => {
+			const error = webEvents.byBackend[b.id]?.error;
+			return error ? [{ backend: b.id, text: `${b.label ?? new URL(b.url).host}: ${error}` }] : [];
+		})
+	);
+	// What's on screen counts as seen, also what arrives while it is.
+	$effect(() => {
+		void rows.length;
+		webEvents.markSeen(connected.map((b) => b.id));
+	});
 
 	const date = (iso: string) =>
 		new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -56,8 +48,10 @@
 	</EmptyState>
 {:else}
 	<div class="row">
-		<p class="muted">From each backend you have a token for, newest first.</p>
-		<Button busy={loading} onclick={load}>Refresh</Button>
+		<p class="muted">
+			From each backend you have a token for, newest first. New ones arrive as they happen.
+		</p>
+		{#if loading}<Spinner label="Loading…" />{/if}
 	</div>
 	{#each shownErrors as e (e.backend)}<p class="error" role="alert">{e.text}</p>{/each}
 	{#if shown.length === 0 && !loading}
