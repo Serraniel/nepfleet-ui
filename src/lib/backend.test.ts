@@ -61,6 +61,8 @@ import {
 	fetchMatches,
 	fetchBackups,
 	startRestore,
+	fetchTasks,
+	runTask,
 	fetchComposeProjects,
 	importCompose,
 	neededScope,
@@ -1161,6 +1163,61 @@ describe('restore', () => {
 				status: 422
 			})) as unknown as typeof fetch;
 		await expect(fetchBackups(backend, 't', 'web', none)).rejects.toThrow();
+	});
+});
+
+describe('scheduled tasks', () => {
+	const backend = { id: 'b', url: 'https://fleet.example.org' };
+	it('lists tasks, runs one, and names refusals', async () => {
+		const list = (async () =>
+			new Response(
+				JSON.stringify([
+					{
+						name: 'scan',
+						service: 'app',
+						command: ['occ', 'scan'],
+						schedule: 'daily at 03:00',
+						next: '2026-12-28T02:00:00Z',
+						last: {
+							started: '2026-12-27T02:00:00Z',
+							duration: '3s',
+							ok: false,
+							exit: 3,
+							error: 'exited with 3',
+							output: 'oops',
+							by: 'schedule'
+						}
+					},
+					{
+						name: 'clean',
+						service: 'app',
+						command: ['true'],
+						schedule: 'every 6h',
+						next: '2026-12-27T08:00:00Z'
+					}
+				])
+			)) as unknown as typeof fetch;
+		const ts = await fetchTasks(backend, 't', 'web', list);
+		expect(ts.map((t) => t.name)).toEqual(['scan', 'clean']);
+		expect(ts[0]?.last?.error).toBe('exited with 3');
+		let url = '';
+		const ok = (async (u: string) => {
+			url = u;
+			return new Response(
+				JSON.stringify({ id: 'j', stack: 'web', kind: 'task', state: 'running', log: '', by: 'a' }),
+				{ status: 202 }
+			);
+		}) as unknown as typeof fetch;
+		expect((await runTask(backend, 't', 'web', 'scan', ok)).kind).toBe('task');
+		expect(url).toBe('https://fleet.example.org/api/v1/stacks/web/tasks/scan/run');
+		const busy = (async () =>
+			new Response('the task is running already', { status: 409 })) as unknown as typeof fetch;
+		await expect(runTask(backend, 't', 'web', 'scan', busy)).rejects.toThrow(/running already/);
+		const scope = (async () => new Response('', { status: 403 })) as unknown as typeof fetch;
+		await expect(fetchTasks(backend, 't', 'web', scope)).rejects.toBeInstanceOf(ScopeError);
+		const odd = (async () =>
+			new Response(JSON.stringify([{ name: 1 }]))) as unknown as typeof fetch;
+		await expect(fetchTasks(backend, 't', 'web', odd)).rejects.toThrow(/Unexpected/);
 	});
 });
 

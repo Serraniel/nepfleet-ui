@@ -42,6 +42,7 @@
 	import SBOMButton from '#lib/SBOMButton.svelte';
 	import StackInputs from '#lib/StackInputs.svelte';
 	import StackSignOn from '#lib/StackSignOn.svelte';
+	import StackTasks from '#lib/StackTasks.svelte';
 	import { hiddenBySignOn } from '#lib/signon.ts';
 	import type { SignOnMode } from '#lib/backend.ts';
 	import TemplateMatch from '#lib/TemplateMatch.svelte';
@@ -706,6 +707,7 @@
 			stack={name}
 			onChanged={loadActual}
 		/>{/if}
+	{#if backend && token}<StackTasks {backend} {token} stack={name} />{/if}
 	{#if backend && token}<Restore {backend} {token} stack={name} />{/if}
 
 	<section aria-labelledby="hist-h">
