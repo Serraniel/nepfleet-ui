@@ -18,6 +18,10 @@
 	import Secrets from '#lib/Secrets.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
+	import YamlEditor from '#lib/YamlEditor.svelte';
+	import { fetchSchema } from '#lib/backend.ts';
+	import { schemaFor, type Problem } from '#lib/yaml-lint.ts';
+	import type { Schema } from '@cfworker/json-schema';
 
 	const backendId = $derived(page.params.backend ?? '');
 	const name = $derived(page.params.name ?? '');
@@ -38,6 +42,17 @@
 	let saveError = $state('');
 	let savedCommit = $state('');
 	let newPath = $state('');
+	let problems = $state<Problem[]>([]);
+	// The server's own stack.yaml schema; without one (an older server), only
+	// the YAML itself is checked.
+	// Raw: the validator reads the plain object, not a reactive proxy of it.
+	let stackSchema = $state.raw<Schema | null>(null);
+	$effect(() => {
+		if (!backend) return;
+		fetchSchema(backend, 'stack')
+			.then((s) => (stackSchema = s))
+			.catch(() => (stackSchema = null));
+	});
 
 	async function load() {
 		if (!backend || !token) return;
@@ -153,9 +168,24 @@
 		</nav>
 		<div class="text">
 			{#if selected}
-				<label for="content" class="sr-only">{selected}</label>
-				<textarea id="content" spellcheck="false" autocomplete="off" bind:value={drafts[selected]}
-				></textarea>
+				{#key selected}
+					<YamlEditor
+						bind:value={drafts[selected]!}
+						bind:problems
+						path={selected}
+						schema={schemaFor(selected) === 'stack' ? stackSchema : null}
+						label={selected}
+					/>
+				{/key}
+				{#if problems.length}
+					<p class="problems" role="status">
+						{problems.length} problem{problems.length === 1 ? '' : 's'} in {selected}: {problems
+							.slice(0, 3)
+							.map((p) => p.message)
+							.join('; ')}{problems.length > 3 ? '; …' : ''}. Saving still works; the server checks
+						too.
+					</p>
+				{/if}
 			{:else}
 				<p class="muted">This stack has no editable files.</p>
 			{/if}
@@ -227,14 +257,12 @@
 	nav button:focus-visible {
 		outline: 2px solid currentColor;
 	}
-	textarea {
-		width: 100%;
-		min-height: 28rem;
-		font-family: var(--mono, monospace);
+	.text {
+		min-width: 0;
+	}
+	.problems {
+		color: var(--warn, var(--err));
 		font-size: 0.9em;
-		line-height: 1.4;
-		tab-size: 2;
-		box-sizing: border-box;
 	}
 	.save {
 		display: flex;
