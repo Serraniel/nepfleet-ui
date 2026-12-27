@@ -761,6 +761,15 @@ nepfleet control token</code
 														Connect to {r.name} to let its Caddy create the records from here.
 													</span>
 												{/if}
+											{:else if c.action === 'key-backup'}
+												{@const live = backends.list.find((b) => b.id === 'local:' + r.name)}
+												{#if live}
+													<span><a href="/health">Back up the key on Health…</a></span>
+												{:else}
+													<span class="muted">
+														Connect to {r.name} to back up its key from Health.
+													</span>
+												{/if}
 											{:else if c.action}
 												{@const kind = c.action}
 												<span>

@@ -411,10 +411,11 @@ group('runDoctor', () => {
 			answering([
 				{ name: 'age key', status: 'fail', action: 'repair' },
 				{ name: 'NepFleet', status: 'fail', action: 'start' },
+				{ name: 'Key copy', status: 'warn', action: 'key-backup' },
 				{ name: 'x', status: 'fail', action: 'rm -rf' }
 			])
 		);
-		expect(got.map((c) => c.action)).toEqual(['repair', 'start', undefined]);
+		expect(got.map((c) => c.action)).toEqual(['repair', 'start', 'key-backup', undefined]);
 	});
 });
 
