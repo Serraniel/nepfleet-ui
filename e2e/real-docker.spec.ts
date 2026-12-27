@@ -94,6 +94,8 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 		.last()
 		.click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Roll back', exact: true }).click();
+	await page.waitForTimeout(3000);
+	console.log('DEBUG dialogs:', await page.getByRole('dialog').allTextContents());
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(page.getByText('Rolled back.', { exact: true })).toBeVisible({ timeout: 60_000 });
 	await inSync();
