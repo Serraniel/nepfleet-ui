@@ -2616,6 +2616,29 @@ export function fetchMatches(
 	);
 }
 
+/**
+ * The JSON Schema the server's release reads a file kind with
+ * (GET /api/v1/schemas/<kind>.schema.json, open). An older server has none:
+ * null then.
+ */
+export async function fetchSchema(
+	backend: Backend,
+	kind: 'stack' | 'fleet' | 'host' | 'template',
+	fetcher: typeof fetch = fetch,
+	timeoutMs = 15000
+): Promise<Record<string, unknown> | null> {
+	const res = await fetcher(`${backend.url}/api/v1/schemas/${kind}.schema.json`, {
+		signal: AbortSignal.timeout(timeoutMs),
+		headers: { Accept: 'application/schema+json, application/json' }
+	});
+	if (res.status === 404) return null;
+	if (!res.ok) throw await responseError(res);
+	const v: unknown = await res.json();
+	if (typeof v !== 'object' || v === null || Array.isArray(v))
+		throw new Error('Unexpected response');
+	return v as Record<string, unknown>;
+}
+
 /** The archives a stack can be restored from, newest first, and its volume keys. */
 export interface Backups {
 	folder: string;
