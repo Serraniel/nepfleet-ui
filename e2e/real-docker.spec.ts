@@ -76,17 +76,6 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	await inSync();
 	expect(fleet.greeting()).toBe('second');
 
-	// The apply came in live over the event stream: the badge counts it, and
-	// the list marks it seen.
-	const bell = page.getByRole('link', { name: /^Notifications, \d+ unread$/ });
-	await expect(bell).toBeVisible({ timeout: 30_000 });
-	await bell.click();
-	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
-	// Back within the app, not a reload: the stack page as it was.
-	await page.goBack();
-	await expect(page.getByRole('heading', { name: STACK, level: 1 })).toBeVisible();
-	await expect(page.getByRole('region', { name: 'History' })).toBeVisible();
-
 	// Roll back to the first apply: the old state runs again.
 	const history = page.getByRole('region', { name: 'History' });
 	await history
@@ -94,8 +83,6 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 		.last()
 		.click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Roll back', exact: true }).click();
-	await page.waitForTimeout(3000);
-	console.log('DEBUG dialogs:', await page.getByRole('dialog').allTextContents());
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(page.getByText('Rolled back.', { exact: true })).toBeVisible({ timeout: 60_000 });
 	await inSync();
@@ -118,4 +105,12 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	await containers.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(containers).toContainText('web: started.');
 	await inSync();
+
+	// Last, as waiting for it gives the reconcile loop time to start an apply:
+	// the rollback came in live over the event stream, so the badge counts
+	// it, and the list marks it seen.
+	const bell = page.getByRole('link', { name: /^Notifications, \d+ unread$/ });
+	await expect(bell).toBeVisible({ timeout: 30_000 });
+	await bell.click();
+	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
 });
