@@ -173,6 +173,25 @@ test('adds a machine, connects it, and its stacks show up', async ({ page }) => 
 	expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('nfc_');
 });
 
+test('an https:// address in the same field is added as a backend, not over SSH', async ({
+	page
+}) => {
+	const seen = await mockDaemon(page);
+	await page.goto('/fleets');
+	await page.getByLabel('Daemon address').fill(DAEMON);
+	await page.getByLabel('Token').fill(TOKEN);
+	await page.getByRole('button', { name: 'Connect' }).click();
+	await page.getByLabel('SSH address').fill('https://fleet.example.org');
+	await page.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(
+		page.getByRole('status').filter({ hasText: 'Added the NepFleet server' })
+	).toContainText('https://fleet.example.org');
+	expect(seen.filter((s) => s.startsWith('POST /v1/remotes'))).toEqual([]);
+	expect(await page.evaluate(() => localStorage.getItem('nepfleet-backends'))).toContain(
+		'https://fleet.example.org'
+	);
+});
+
 test('sync: says whether the fleet repository has a remote', async ({ page }) => {
 	const { sync } = await mockDaemon(page);
 	await page.goto('/fleets');
