@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { problemsOf } from './problems.ts';
+import { parseSSE } from './sse.ts';
 
 /** A NepFleet backend this frontend connects to. */
 export interface Backend {
@@ -2724,6 +2725,76 @@ export async function fetchEvents(
 		after = got[got.length - 1]?.id ?? after;
 	}
 	return all;
+}
+
+/**
+ * Follows a backend's events as they happen (GET /api/v1/events/stream),
+ * calling onEvent for each one after `after`. Through fetch, not EventSource,
+ * so a token goes in its header. The server ends a stream after a while;
+ * this reconnects from the last event until signal aborts. A refused token
+ * ends it: onStop says why.
+ */
+export async function followEvents(
+	backend: Backend,
+	token: string,
+	after: number,
+	onEvent: (e: import('./notifications.ts').FleetEvent) => void,
+	signal: AbortSignal,
+	onStop: (why: string) => void = () => {},
+	fetcher: typeof fetch = fetch,
+	retryMs = 5000
+): Promise<void> {
+	let last = after;
+	const wait = (ms: number) =>
+		new Promise<void>((done) => {
+			const t = setTimeout(done, ms);
+			signal.addEventListener('abort', () => (clearTimeout(t), done()), { once: true });
+		});
+	while (!signal.aborted) {
+		try {
+			const res = await fetcher(`${backend.url}/api/v1/events/stream?after=${last}`, {
+				signal,
+				credentials: authInit(token).credentials,
+				headers: { Accept: 'text/event-stream', ...authInit(token).headers }
+			});
+			if (res.status === 401 || res.status === 403) {
+				onStop('The backend refused the token');
+				return;
+			}
+			// An older server has no stream: nothing to follow.
+			if (res.status === 404) {
+				onStop('This backend has no event stream; update NepFleet');
+				return;
+			}
+			if (res.ok && res.body) {
+				const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+				let buf = '';
+				for (;;) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					const { messages, rest } = parseSSE(buf + value);
+					buf = rest;
+					for (const m of messages) {
+						if (m.event !== 'event') continue;
+						let e: unknown;
+						try {
+							e = JSON.parse(m.data);
+						} catch {
+							continue;
+						}
+						const ev = e as import('./notifications.ts').FleetEvent;
+						if (typeof ev?.id !== 'number' || typeof ev.title !== 'string') continue;
+						if (ev.id > last) last = ev.id;
+						onEvent(ev);
+					}
+				}
+			}
+		} catch {
+			// Down, or a proxy cut it: try again below.
+		}
+		if (signal.aborted) return;
+		await wait(retryMs);
+	}
 }
 
 /** Which templates run a plain stack's images (nepfleet template match). */

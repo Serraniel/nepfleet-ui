@@ -112,4 +112,12 @@ test('deploy from a template, see it run, change it, roll back, see drift', asyn
 	await containers.getByRole('button', { name: 'Start', exact: true }).click();
 	await expect(containers).toContainText('web: started.');
 	await inSync();
+
+	// Last, as waiting for it gives the reconcile loop time to start an apply:
+	// the rollback came in live over the event stream, so the badge counts
+	// it, and the list marks it seen.
+	const bell = page.getByRole('link', { name: /^Notifications, \d+ unread$/ });
+	await expect(bell).toBeVisible({ timeout: 30_000 });
+	await bell.click();
+	await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
 });

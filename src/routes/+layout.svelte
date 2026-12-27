@@ -8,7 +8,9 @@
 	import { local } from '#lib/local.svelte.ts';
 	import { fleet } from '#lib/fleet.svelte.ts';
 	import { withFleet } from '#lib/fleet.ts';
-	import { stacks } from '#lib/stacks.svelte.ts';
+	import { stacks, tokens } from '#lib/stacks.svelte.ts';
+	import { backends } from '#lib/backends.svelte.ts';
+	import { webEvents } from '#lib/web-events.svelte.ts';
 	import FleetPicker from '#lib/ui/FleetPicker.svelte';
 	import Toaster from '#lib/ui/Toaster.svelte';
 	import UnlockKeyDialog from '#lib/UnlockKeyDialog.svelte';
@@ -23,6 +25,12 @@
 		local.askKeys = null;
 		unlockKeys = ask.keys;
 		unlockOpen = true;
+	});
+
+	// Backends with a token or sign-in: their events, live, for the badge on
+	// any page. Adding or removing one, or its token, starts or stops it.
+	$effect(() => {
+		webEvents.sync(backends.list, tokens.byBackend);
 	});
 
 	const desktop = isDesktop();

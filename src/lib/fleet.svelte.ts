@@ -4,6 +4,7 @@ import { KEY, backendsIn, effective, unreadIn } from './fleet.ts';
 import { local } from './local.svelte.ts';
 import { attentionCount } from './problems.ts';
 import { stacks } from './stacks.svelte.ts';
+import { webEvents } from './web-events.svelte.ts';
 
 function stored(): string {
 	try {
@@ -32,7 +33,11 @@ class Fleet {
 	 * Notifications badge. Replayed repeats and outages that are over again
 	 * don't add up.
 	 */
-	unread = $derived(unreadIn(local.events, local.seen, this.current));
+	unread = $derived(
+		unreadIn(local.events, local.seen, this.current) +
+			// Backends reached directly (the web app), followed live.
+			webEvents.unreadIn(this.visible.map((b) => b.id))
+	);
 
 	/** Stacks in this fleet with problems, of those loaded: the Stacks badge. */
 	get attention() {
