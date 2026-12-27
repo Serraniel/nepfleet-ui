@@ -48,6 +48,7 @@ import {
 	fetchDoctor,
 	fetchUsers,
 	removeAccess,
+	setUserRole,
 	allowEgress,
 	fetchRendered,
 	startUpdates,
@@ -920,6 +921,42 @@ describe('people', () => {
 		const last = (async () =>
 			new Response("it's the last way Ada signs in", { status: 409 })) as unknown as typeof fetch;
 		await expect(removeAccess(backend, 't', 'Ada', 'abc', last)).rejects.toThrow(/last way/);
+	});
+
+	it('changes a role, with stacks only when there are some', async () => {
+		const sent: { url: string; method?: string; body: string }[] = [];
+		const ok = (async (url: string, init: RequestInit) => {
+			sent.push({ url, method: init.method, body: String(init.body) });
+			return new Response(null, { status: 204 });
+		}) as unknown as typeof fetch;
+		await setUserRole(backend, 't', 'Ada Lovelace', 'edit', ['web', 'db'], ok);
+		await setUserRole(backend, 't', 'Bob', 'admin', [], ok);
+		expect(sent).toEqual([
+			{
+				url: 'https://fleet.example.org/api/v1/users/Ada%20Lovelace/role',
+				method: 'PUT',
+				body: '{"role":"edit","stacks":["web","db"]}'
+			},
+			{
+				url: 'https://fleet.example.org/api/v1/users/Bob/role',
+				method: 'PUT',
+				body: '{"role":"admin"}'
+			}
+		]);
+		const last = (async () =>
+			new Response('Ada is the last admin; make someone else admin first', {
+				status: 409
+			})) as unknown as typeof fetch;
+		await expect(setUserRole(backend, 't', 'Ada', 'read', [], last)).rejects.toThrow(/last admin/);
+		const verify = (async () =>
+			new Response(JSON.stringify({ verify: true }), { status: 403 })) as unknown as typeof fetch;
+		await expect(setUserRole(backend, 't', 'Ada', 'read', [], verify)).rejects.toBeInstanceOf(
+			VerifyFirstError
+		);
+		const old = (async () => new Response('', { status: 404 })) as unknown as typeof fetch;
+		await expect(setUserRole(backend, 't', 'Ada', 'read', [], old)).rejects.toThrow(
+			/update NepFleet/
+		);
 	});
 });
 
